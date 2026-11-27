@@ -564,6 +564,7 @@ final class Protocol {
     static final int ITEM_HAPTIC_PATTERN = 124;
     static final int ITEM_EDIT_MENU = 126;
     static final int ITEM_CAPTURE = 132;
+    static final int ITEM_SAVE_PHOTO = 136;
 
     // Bitmask carried in ITEM_EDIT_MENU and EVENT_EDIT_ACTION, as driver.EditAction.
     static final int EDIT_CUT = 1;

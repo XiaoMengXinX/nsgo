@@ -1,6 +1,8 @@
 package nsgotest
 
 import (
+	"path/filepath"
+
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/internal/driver"
 )
@@ -28,6 +30,8 @@ func (a *App) chooseSaveDestination(it driver.MountItem) {
 	switch {
 	case path == "":
 		a.post(driver.Event{Kind: driver.EventFiles, Count: it.Count})
+	case it.Save.Photo && !filepath.IsAbs(path):
+		a.post(driver.Event{Kind: driver.EventFiles, Count: it.Count, Data: path, Finished: true})
 	case it.Save.Preflight:
 		if a.saveDestinations == nil {
 			a.saveDestinations = make(map[saveKey]saveDestination)

@@ -40,7 +40,7 @@ var unsupportedItems = map[string]string{
 		ItemWindow ItemHotKeys ItemQuitResponse ItemDockMenu ItemRecentFile
 		ItemQuickLook ItemCursorPoint ItemPointerLock`,
 	"Apple only":         `ItemAppleCredentialState ItemSignInWithApple ItemAppClipOverlay`,
-	"Android wire only":  `ItemSaveFilePreflight`,
+	"Android wire only":  `ItemSaveFilePreflight ItemSavePhoto`,
 	"mini programs only": `ItemMiniProgramSignIn`,
 	"web only":           `ItemPageHead`,
 	// Services main added after this target, which no HarmonyOS kit answers here yet.

@@ -431,6 +431,8 @@ const (
 	ItemReleaseDirectory
 	// ItemRenderDrawing plays RenderDrawing into an offscreen bitmap. EventFiles answers Count with *image.RGBA in Data.
 	ItemRenderDrawing
+	// ItemSavePhoto is ItemSaveFile targeting the photo library on Android's pipe.
+	ItemSavePhoto
 )
 
 // EditAction is an editing action of an input's touch edit menu (ItemEditMenu, EventEditAction).

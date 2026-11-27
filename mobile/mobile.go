@@ -6,6 +6,17 @@ package mobile
 
 import "github.com/nsgo-dev/nsgo/core"
 
+// PhotoSaveOptions names an encoded image to add to the device's photo library.
+type PhotoSaveOptions = core.PhotoSaveOptions
+
+// SavePhoto adds an image to Photos on iOS or MediaStore on Android.
+// iOS requires NSPhotoLibraryAddUsageDescription; Android 28 requires
+// WRITE_EXTERNAL_STORAGE in the manifest. The callback reports completion
+// on the engine goroutine, with a library identifier where available.
+func SavePhoto(cx *core.Scope, o PhotoSaveOptions, done func(saved bool, path string, err error)) {
+	cx.SavePhoto(o, done)
+}
+
 type (
 	// TabBar is the system's tab bar for an app's top-level sections:
 	// UITabBar on iOS (Liquid Glass from iOS 26), a Material 3 navigation

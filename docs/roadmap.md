@@ -442,6 +442,7 @@ These items wait for community contributions, and a change to one backend record
 | Native DevTools geometry everywhere | [#1619](https://github.com/nsgo-dev/nsgo/issues/1619) | HarmonyOS needs presentation matrices and viewport sizes returned through `nsgoHarmony` after ArkUI animation and scroll frames; its bridge currently sends events and frame stamps but no geometry. Mini programs need render-layer presentation queries and feedback to Go, whose logic layer has no DOM; DevTools itself waits on #1617. Both retain the Go-side tracker until those bridges exist |
 | The layout audit checked on targets | [#1620](https://github.com/nsgo-dev/nsgo/issues/1620) | `nsgo dev -layout` is checked by hand on Windows, Linux, the web, iOS, Android, tvOS and watchOS, where only its headless tests ran, as it was on macOS (2026-11-15) |
 | An app's own layers in back gestures | [#2607](https://github.com/nsgo-dev/nsgo/issues/2607), [core](architecture/core.md) | iOS's swipe back moves the views `BackOptions.Preview` names as Android's predictive back does, and TSX apps can pass `BackOptions`; both have only `OnBackPress` so far |
+| Saving photos to the library on HarmonyOS and TSX | [services](architecture/services.md#files) | `mobile.SavePhoto` saves images on iOS and Android; HarmonyOS and TSX have only `SaveFile` so far |
 
 ## TSX and dynamic delivery
 

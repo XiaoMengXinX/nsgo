@@ -1745,6 +1745,9 @@ func encode(w *writer, b *driver.MountBatch, first bool, requests []uint32, nati
 		if kind == driver.ItemSaveFile && it.Save.Preflight {
 			kind = driver.ItemSaveFilePreflight
 		}
+		if kind == driver.ItemSaveFile && it.Save.Photo {
+			kind = driver.ItemSavePhoto
+		}
 		if kind == driver.ItemPictureInPictureCommand {
 			// Existing runtimes safely consume and ignore this native command.
 			kind = driver.ItemNativeCommand

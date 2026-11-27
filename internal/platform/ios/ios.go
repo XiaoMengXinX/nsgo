@@ -1405,7 +1405,11 @@ func (s *surface) apply(b *driver.MountBatch) {
 			s.share(*it.Share, it.Count)
 			continue
 		case driver.ItemSaveFile:
-			s.saveFile(*it.Save, it.Count)
+			if it.Save.Photo {
+				s.savePhoto(*it.Save, it.Count)
+			} else {
+				s.saveFile(*it.Save, it.Count)
+			}
 			continue
 		case driver.ItemDirection:
 			s.rtl, s.directed = it.RTL, true

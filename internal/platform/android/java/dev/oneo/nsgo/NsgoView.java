@@ -4315,6 +4315,35 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 }
                 break;
             }
+            case Protocol.ITEM_SAVE_PHOTO: {
+                long count = in.readInt() & 0xffffffffL;
+                String from = Protocol.readString(in), name = Protocol.readString(in), mime = Protocol.readString(in);
+                if (from.isEmpty()) break;
+                Context appContext = getContext().getApplicationContext();
+                java.util.function.Consumer<Boolean> save = allowed -> {
+                    if (!allowed) {
+                        event(Protocol.EVENT_FILES, 0, count, 0, 0, "photo library access denied", 0, 0, 0, 0, 0, 0, 0, null, 0, 0, false, "", false);
+                        return;
+                    }
+                    files.execute(() -> {
+                        String error = "", uri = "";
+                        try { uri = Services.savePhoto(appContext, from, name, mime).toString(); }
+                        catch (IOException | RuntimeException e) {
+                            String msg = e.getMessage();
+                            error = (msg != null && !msg.isEmpty()) ? msg : e.toString();
+                        }
+                        final String message = error, savedURI = uri;
+                        post(() -> event(Protocol.EVENT_FILES, 0, count, 0, 0, message, 0, 0, 0, 0, 0, 0, 0, null, 0, 0, false, savedURI, message.isEmpty()));
+                    });
+                };
+                String permission = android.Manifest.permission.WRITE_EXTERNAL_STORAGE;
+                if (Build.VERSION.SDK_INT <= 28 && getContext().checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+                    askMediaPermissions(new String[]{permission}, save);
+                } else {
+                    save.accept(true);
+                }
+                break;
+            }
             case Protocol.ITEM_SAVE_PREFLIGHT_ANSWER: {
                 long count = in.readInt() & 0xffffffffL;
                 boolean approved = (in.readUnsignedByte() & 1) != 0;

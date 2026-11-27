@@ -68,6 +68,7 @@ var gated = map[string]service{
 	"ReleaseDirectory":              servicePicker,
 	"PickScreenColor":               servicePicker,
 	"SaveFile":                      servicePicker,
+	"SavePhoto":                     servicePicker,
 	"StartSpeech":                   serviceSpeech,
 	"AdvertiseService":              serviceDiscovery,
 	"BrowseServices":                serviceDiscovery,

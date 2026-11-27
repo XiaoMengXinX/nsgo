@@ -723,6 +723,25 @@ type SaveOptions struct {
 // picker where the browser has one, else a download, which counts as
 // saved. An iOS or HarmonyOS save requiring preflight reports an error.
 func (cx *Scope) SaveFile(o SaveOptions, done func(saved bool, path string, err error)) {
+	cx.saveFile(o, done, false)
+}
+
+// PhotoSaveOptions implements mobile.PhotoSaveOptions.
+// Path supplies a file; otherwise Data supplies its encoded bytes.
+type PhotoSaveOptions struct {
+	Name, MIME, Path string
+	Data             []byte
+}
+
+// SavePhoto implements mobile.SavePhoto for Photos on iOS and MediaStore on Android.
+// iOS needs NSPhotoLibraryAddUsageDescription. Android 28 needs the
+// WRITE_EXTERNAL_STORAGE manifest permission; later Android needs none.
+// The callback runs on the engine goroutine after the library finishes.
+func (cx *Scope) SavePhoto(o PhotoSaveOptions, done func(saved bool, path string, err error)) {
+	cx.saveFile(SaveOptions{Name: o.Name, MIME: o.MIME, Path: o.Path, Data: o.Data}, done, true)
+}
+
+func (cx *Scope) saveFile(o SaveOptions, done func(saved bool, path string, err error), photo bool) {
 	answer := func(saved bool, path string, err error) {
 		if done != nil {
 			done(saved, path, err)
@@ -732,7 +751,19 @@ func (cx *Scope) SaveFile(o SaveOptions, done func(saved bool, path string, err 
 	if t == nil || cx.denied(servicePicker, "") {
 		return
 	}
-	r := driver.SaveRequest{Name: o.Name, MIME: o.MIME, Path: o.Path, Data: o.Data, Preflight: o.Preflight || o.Accept != nil}
+	if photo {
+		host := cx.Env().hostUntracked()
+		idiom := cx.Env().idiom.GetUntracked()
+		if (host != OSIOS && host != OSAndroid) || idiom == IdiomWatch || idiom == IdiomTV {
+			answer(false, "", errors.New("photo library saving is available on iOS and Android"))
+			return
+		}
+		if o.Path == "" && len(o.Data) == 0 {
+			answer(false, "", errors.New("the photo has no image data"))
+			return
+		}
+	}
+	r := driver.SaveRequest{Photo: photo, Name: o.Name, MIME: o.MIME, Path: o.Path, Data: o.Data, Preflight: o.Preflight || o.Accept != nil}
 	if filepath.IsAbs(o.Start) {
 		r.Start = o.Start
 	}
@@ -745,14 +776,22 @@ func (cx *Scope) SaveFile(o SaveOptions, done func(saved bool, path string, err 
 	if i := strings.LastIndexAny(r.Name, `/\`); i >= 0 {
 		r.Name = r.Name[i+1:]
 	}
-	if r.Name == "" && r.Path != "" {
+	if (r.Name == "" || r.Name == "." || r.Name == "..") && r.Path != "" {
 		r.Name = filepath.Base(r.Path)
 	}
-	if r.Name == "" {
+	if r.Name == "" || r.Name == "." || r.Name == ".." {
 		r.Name = "file"
 	}
 	if r.MIME == "" {
 		r.MIME = driver.MIMEForFile(r.Name)
+	}
+	if photo {
+		mime, _, _ := strings.Cut(r.MIME, ";")
+		r.MIME = strings.ToLower(strings.TrimSpace(mime))
+		if !strings.HasPrefix(r.MIME, "image/") {
+			answer(false, "", errors.New("the photo must have an image media type"))
+			return
+		}
 	}
 	var denied error
 	var deniedPath string

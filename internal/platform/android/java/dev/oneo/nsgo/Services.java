@@ -7,6 +7,7 @@ import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -17,6 +18,7 @@ import android.graphics.ImageDecoder;
 import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.os.ext.SdkExtensions;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
@@ -882,6 +884,43 @@ final class Services {
             deleteCreatedDocument(resolver, to);
             throw e instanceof IOException ? (IOException) e : new IOException(e.getMessage(), e);
         }
+    }
+
+    static Uri savePhoto(Context context, String from, String name, String mime) throws IOException {
+        ContentResolver resolver = context.getContentResolver();
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+        values.put(MediaStore.Images.Media.MIME_TYPE, mime);
+        if (Build.VERSION.SDK_INT >= 29) {
+            values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES);
+            values.put(MediaStore.Images.Media.IS_PENDING, 1);
+        } else {
+            File folder = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES);
+            if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("could not create Pictures folder");
+            File file = File.createTempFile("nsgo-", "-" + name, folder);
+            values.put(MediaStore.Images.Media.DATA, file.getAbsolutePath());
+            file.delete();
+        }
+        Uri created = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+        if (created == null) throw new IOException("the media store could not create the image");
+        try (InputStream in = new FileInputStream(from); OutputStream out = resolver.openOutputStream(created, "w")) {
+            if (out == null) throw new IOException("the media store could not open the image");
+            copy(in, out);
+        } catch (IOException | RuntimeException e) {
+            try { resolver.delete(created, null, null); } catch (RuntimeException ignored) {}
+            throw e;
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            values.clear();
+            values.put(MediaStore.Images.Media.IS_PENDING, 0);
+            try {
+                if (resolver.update(created, values, null, null) != 1) throw new IOException("the media store could not publish the image");
+            } catch (IOException | RuntimeException e) {
+                try { resolver.delete(created, null, null); } catch (RuntimeException ignored) {}
+                throw e;
+            }
+        }
+        return created;
     }
 
     /** Creates and writes the approved name under the user's directory grant. */
