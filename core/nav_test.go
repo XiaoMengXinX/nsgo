@@ -436,6 +436,47 @@ func TestBackPreviewNamesAHandlersViews(t *testing.T) {
 	}
 }
 
+func TestBackPreviewPassesOverAHandlerThatTakesNoBack(t *testing.T) {
+	var page, below, other Ref
+	var takes *Signal[bool]
+	h := newPhone(t, phone, func(cx *Scope) Node {
+		takes = NewSignal(cx, false)
+		cx.OnBackPressWith(func() bool { return true }, BackOptions{
+			Preview:   func() (moving, uncovered, scrim *Ref) { return &page, &below, nil },
+			Previewed: func() {},
+		})
+		cx.OnBackPressWith(func() bool { return takes.GetUntracked() }, BackOptions{
+			Preview:   func() (moving, uncovered, scrim *Ref) { return &other, &page, nil },
+			Previewed: func() {},
+			Takes:     takes.Get,
+		})
+		return View{Style: Style{FlexGrow: 1}, Children: []Node{
+			View{Ref: &below, TestID: "below", Style: Style{FlexGrow: 1}},
+			View{Ref: &page, TestID: "page", Style: Style{FlexGrow: 1}},
+			View{Ref: &other, TestID: "other", Style: Style{FlexGrow: 1}},
+		}}
+	})
+	h.commit()
+	preview := func() driver.MountItem {
+		h.tree.Dispatch(driver.Event{Kind: driver.EventBackStarted})
+		for _, it := range h.commit().Items {
+			if it.Kind == driver.ItemBackPreview {
+				h.tree.Dispatch(driver.Event{Kind: driver.EventBackCancelled})
+				return it
+			}
+		}
+		t.Fatal("no ItemBackPreview")
+		return driver.MountItem{}
+	}
+	if it := preview(); it.ID != h.find("page").id || it.Uncovered != h.find("below").id {
+		t.Errorf("preview = %v over %v while the newer handler takes no back, want the older handler's page over the view below", it.ID, it.Uncovered)
+	}
+	takes.Set(true)
+	if it := preview(); it.ID != h.find("other").id || it.Uncovered != h.find("page").id {
+		t.Errorf("preview = %v over %v once the newer handler takes back, want its views", it.ID, it.Uncovered)
+	}
+}
+
 func TestBackOptionsTakesReportsItemHistory(t *testing.T) {
 	var takes *Signal[bool]
 	h := newPhone(t, phone, func(cx *Scope) Node {

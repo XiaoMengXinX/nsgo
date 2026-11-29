@@ -3034,12 +3034,14 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
      * Android's own pages go, the layer goes on from where the gesture left
      * it, shrinking a little more and leaning on as it fades out, the one
      * below settles in place, and the app hears back, which takes the layer
-     * away. Either way the layer gets its own scale, outline and opacity
-     * again.
+     * away. Either way the layer gets its own look and outline again; a
+     * cancelled gesture gives the one below and the scrim theirs too, and a
+     * finished one leaves them where it put them until the app restyles them.
      */
     private void settleLayers(boolean pop) {
         Node screen = backScreen, below = backBelow;
         View v = screen.view;
+        float base = backBase;
         float from = v.getTranslationX(), belowFrom = below.view.getTranslationX(), scale = v.getScaleX();
         float lean = backLean(v);
         float at = backAt;
@@ -3067,21 +3069,39 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 backMove = null;
                 backScreen = backBelow = backScrim = null;
                 backLayers = false;
+                v.setTranslationX(base);
                 v.setScaleX(1);
                 v.setScaleY(1);
                 v.setAlpha(1);
                 v.setOutlineProvider(backOutline);
                 v.setClipToOutline(backClip);
                 backOutline = null;
+                restoreLook(screen);
                 if (pop) {
+                    // Look.apply skips what it applied before, so the
+                    // engine's next look for them applies whole.
+                    if (below.background != null) below.background.resetApplied();
+                    if (scrim != null && scrim.background != null) scrim.background.resetApplied();
                     // Until the app takes it away (BackOptions.Previewed).
                     v.setVisibility(GONE);
                     event(Protocol.EVENT_BACK, screen.id, 0, 0, 0, "");
+                } else {
+                    restoreLook(below);
+                    if (scrim != null) restoreLook(scrim);
                 }
             }
         });
         backMove = a;
         a.start();
+    }
+
+    /**
+     * Gives n the look the engine last set again after a back gesture moved
+     * it, as Look.apply skips the properties it applied before.
+     */
+    private void restoreLook(Node n) {
+        if (n.background != null) n.background.resetApplied();
+        paint(n);
     }
 
     /** Ends the gesture's motion: off, reporting the back, or back in place. */

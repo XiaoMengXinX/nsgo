@@ -580,29 +580,37 @@ func (t *Tree) historyDepth() int {
 
 // backTaken reports whether something besides the stacks' screens and the
 // modals takes back now: an overlay hearing cancel, or a back handler shown
-// whose BackOptions.Takes does not say no.
+// whose BackOptions.Takes does not say no. It runs on every commit at the
+// root, so it finds what the user can see only for a handler that would
+// take back.
 func (t *Tree) backTaken() bool {
 	if t.topmostCancel(t.view) != nil || t.topOverlay(t.view) != nil || t.framedCancel(t.view) != nil {
 		return true
 	}
-	if len(t.backs) == 0 {
-		return false
-	}
-	places := t.keyPlaces()
+	var places *keyPlaces
 	for _, b := range t.backs {
-		if b.owner.disposed || !places.shows(b.owner, true) || !t.focusWithin(b.within) {
+		if b.owner.disposed || !t.focusWithin(b.within) || !t.backTakes(b) {
 			continue
 		}
-		if b.takes == nil {
-			return true
+		if places == nil {
+			places = t.keyPlaces()
 		}
-		takes := false
-		t.within(b.owner, func() { takes = Untracked(b.owner, b.takes) })
-		if takes {
+		if places.shows(b.owner, true) {
 			return true
 		}
 	}
 	return false
+}
+
+// backTakes reports whether back handler b takes back now, as its
+// BackOptions.Takes says, or always without it.
+func (t *Tree) backTakes(b *backHandler) bool {
+	if b.takes == nil {
+		return true
+	}
+	takes := false
+	t.within(b.owner, func() { takes = Untracked(b.owner, b.takes) })
+	return takes
 }
 
 // emitHistory commits navigation depth and the application address together.

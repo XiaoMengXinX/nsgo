@@ -455,7 +455,11 @@ type BackOptions struct {
 	Preview func() (moving, uncovered, scrim *Ref)
 	// Previewed takes the view Preview named as moving away at once, as a
 	// gesture finished moving it off the screen: animating it again would
-	// show it twice. It must be set with Preview.
+	// show it twice. The gesture leaves the moving view hidden, the
+	// uncovered one at its place and the scrim faded out until the app
+	// restyles them, so Previewed removes or hides the moving view and
+	// gives the other two the looks the gesture left them in. It must be set
+	// with Preview.
 	Previewed func()
 	// Takes, when set, says whether the handler takes back now: where it
 	// says no and nothing else would, Android leaves back to the system,

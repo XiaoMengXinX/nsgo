@@ -894,7 +894,8 @@ func (t *Tree) back() {
 // screen back pops when nothing takes it first (no overlay listening for
 // cancel, no modal's OnRequestClose, no Scope.OnBackPress handler and no
 // NoPopOnBack), or the views the handler back goes to names with
-// BackOptions.Preview, the second the one the first uncovers.
+// BackOptions.Preview, the second the one the first uncovers. A handler
+// whose BackOptions.Takes says no is passed over, as its fn would be.
 func (t *Tree) backPreview() (moving, uncovered, scrim driver.NodeID) {
 	if t.topmostCancel(t.view) != nil {
 		return 0, 0, 0
@@ -909,7 +910,7 @@ func (t *Tree) backPreview() (moving, uncovered, scrim driver.NodeID) {
 	if host.kind != driver.KindModal {
 		places := t.keyPlaces()
 		for i := len(t.backs) - 1; i >= 0; i-- {
-			if b := t.backs[i]; !b.owner.disposed && places.shows(b.owner, true) && t.focusWithin(b.within) {
+			if b := t.backs[i]; !b.owner.disposed && places.shows(b.owner, true) && t.focusWithin(b.within) && t.backTakes(b) {
 				return t.handlerPreview(b)
 			}
 		}
