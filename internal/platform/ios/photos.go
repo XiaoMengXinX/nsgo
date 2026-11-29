@@ -4,6 +4,7 @@ package ios
 
 import (
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +16,7 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/platform/apple"
 	"github.com/nsgo-dev/nsgo/internal/platform/objcblock"
+	"github.com/nsgo-dev/nsgo/internal/platform/privacy"
 )
 
 const (
@@ -47,6 +49,12 @@ func (s *surface) savePhoto(r driver.SaveRequest, id uint32) {
 	}
 	if onTV() {
 		answer(false, "", "photo library saving is unavailable on tvOS")
+		return
+	}
+	// iOS ends an app that asks for the photo library without a reason in its Info.plist.
+	if !privacy.DeclaresUsage("NSPhotoLibraryAddUsageDescription") {
+		log.Printf("nsgo: SavePhoto needs NSPhotoLibraryAddUsageDescription in the app's Info.plist (nsgo.yaml's apple.info)")
+		answer(false, "", "the app declares no NSPhotoLibraryAddUsageDescription")
 		return
 	}
 	libraryClass, err := photoLibrary()

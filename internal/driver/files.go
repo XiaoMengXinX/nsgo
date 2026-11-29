@@ -188,6 +188,8 @@ const NoDirectoryPersistence = "this platform does not persist directory access"
 // SaveRequest is a save as the platform carries it out: the file the
 // dialog suggests and what goes in it, the file at Path or else Data.
 type SaveRequest struct {
+	// Photo adds the image to the device's photo library instead of
+	// asking where to save it (mobile.SavePhoto).
 	Photo bool
 	// Name is a file name without directories, never empty.
 	Name string
