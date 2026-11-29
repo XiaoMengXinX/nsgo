@@ -716,12 +716,7 @@ func (t *Tree) syncContent(n *node) bool {
 	case n.scroll != nil:
 		c := Size{Width: Points(l.Size.Width + l.ScrollWidth()), Height: Points(l.Size.Height + l.ScrollHeight())}
 		if n.scroll.config.Zooms() && n.scroll.config.CenterContent && !n.hidden {
-			c = Size{}
-			for _, child := range n.flatChildren() {
-				bounds := child.lstate.Rounded.ScrollableBounds(child.Style())
-				c.Width = max(c.Width, Points(bounds.Right+l.Padding.Right+l.Border.Right))
-				c.Height = max(c.Height, Points(bounds.Bottom+l.Padding.Bottom+l.Border.Bottom))
-			}
+			c = n.centeredZoomContent(l)
 		}
 		if end := Points(l.ScrollableOverflow.Bottom); c != n.scroll.content || end != n.scroll.contentEnd {
 			n.scroll.content, n.scroll.contentEnd = c, end
@@ -730,6 +725,49 @@ func (t *Tree) syncContent(n *node) bool {
 		}
 	}
 	return false
+}
+
+// centeredZoomContent is the content size of a zooming scroll view n with
+// CenterContent, laid out as l: its children's margin boxes and visible
+// overflow, without the viewport's empty space, which would join the zoomed
+// area. Platforms center content from its origin, so the trailing side gets
+// the free space layout left before the children, and content its own style
+// centers stays where layout put it; when that passes the viewport, as for
+// content placed at the end, the viewport's size keeps layout's places too.
+func (n *node) centeredZoomContent(l *layout.Layout) Size {
+	var first, end layout.Point[float32]
+	found := false
+	for _, child := range n.flatChildren() {
+		cl := &child.lstate.Rounded
+		b := cl.ScrollableBounds(child.Style())
+		if b == (layout.Rect[float32]{}) {
+			continue
+		}
+		b.Left = min(b.Left, cl.Location.X-cl.Margin.Left)
+		b.Top = min(b.Top, cl.Location.Y-cl.Margin.Top)
+		b.Right = max(b.Right, cl.Location.X+cl.Size.Width+cl.Margin.Right)
+		b.Bottom = max(b.Bottom, cl.Location.Y+cl.Size.Height+cl.Margin.Bottom)
+		if !found {
+			first, end, found = layout.Point[float32]{X: b.Left, Y: b.Top}, layout.Point[float32]{X: b.Right, Y: b.Bottom}, true
+			continue
+		}
+		first.X, first.Y = min(first.X, b.Left), min(first.Y, b.Top)
+		end.X, end.Y = max(end.X, b.Right), max(end.Y, b.Bottom)
+	}
+	if !found {
+		return Size{}
+	}
+	axis := func(first, end, lead, trail, viewport float32) Points {
+		size := end + trail
+		if centered := size + max(first-lead, 0); centered <= viewport {
+			return Points(centered)
+		}
+		return Points(max(size, viewport))
+	}
+	return Size{
+		Width:  axis(first.X, end.X, l.Border.Left+l.Padding.Left, l.Padding.Right+l.Border.Right, l.Size.Width),
+		Height: axis(first.Y, end.Y, l.Border.Top+l.Padding.Top, l.Padding.Bottom+l.Border.Bottom, l.Size.Height),
+	}
 }
 
 // setFrame sets n's frame, marking n when it moved or resized, and
