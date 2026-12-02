@@ -290,11 +290,12 @@ type view struct {
 	// reported with each offset; sticky are a scroll view's sticky cells,
 	// and laid and shift a sticky cell's frame from the core and how far
 	// it is moved from it.
-	applied uint32
-	sticky  scrollbar.StickyCells
-	laid    driver.Bounds
-	shift   driver.Point
-	wheel   scrollbar.Wheel // a snapping view's wheel turns
+	applied  uint32
+	sticky   scrollbar.StickyCells
+	laid     driver.Bounds
+	shift    driver.Point
+	wheel    *scrollbar.Wheel // a snapping view's wheel turns
+	wheeling *scrollbar.OffsetAnimation
 	// glide is how a scroll view a finger let go comes to rest,
 	// refreshing whether it keeps the refresh room and spinning whether
 	// its spinner turns (touchscroll.go).
@@ -2186,6 +2187,7 @@ func (w *window) retire(v *view) {
 	w.release(v)
 	v.retired, v.deleted = true, true
 	v.scrolling = nil
+	v.wheeling, v.wheel = nil, nil
 	if w.views[v.id] == v {
 		w.views[v.id] = nil
 	}
@@ -2294,7 +2296,7 @@ func (w *window) wheelTaken(p driver.Point, delta int16, tilt bool, wParam uintp
 // under it is vertical. Tilting scrolls horizontal views only.
 func (w *window) wheel(at driver.Point, notches driver.Points, tilt bool) {
 	root := w.view(w.root)
-	if root == nil {
+	if root == nil || notches == 0 {
 		return
 	}
 	if !tilt {
@@ -2307,16 +2309,45 @@ func (w *window) wheel(at driver.Point, notches driver.Points, tilt bool) {
 			}
 		}
 	}
-	v, to := wheelTurn(scrollsAt(root, at, nil), notches, tilt)
-	if v == nil {
+	smooth := notches == driver.Points(math.Trunc(float64(notches))) && !w.motionReduced()
+	under := scrollsAt(root, at, nil)
+	if !smooth {
+		w.stopWheelScrolls(under)
+		if v, to := wheelTurn(under, notches, tilt); v != nil {
+			w.applyWheelScroll(v, to)
+		}
 		return
 	}
-	w.applyWheelScroll(v, to)
+	delta := wheelNotchDelta(notches, tilt)
+	candidates := make([]scrollCandidate, len(under))
+	for i, v := range under {
+		candidates[i] = v.scrollCandidate()
+	}
+	horizontalFallback := !tilt && !hasScrollOnAxis(candidates, false)
+	for i, v := range under {
+		var reversed bool
+		candidates[i], reversed = wheelScrollCandidate(candidates[i], v.wheeling, delta, horizontalFallback)
+		if reversed {
+			w.interruptScroll(v)
+		}
+	}
+	i, to, _ := pickScrollCandidate(candidates, delta)
+	if i < 0 {
+		return
+	}
+	v := under[i]
+	w.interruptScrollAnimation(v)
+	v.wheeling = &scrollbar.OffsetAnimation{From: v.offset, To: to, Start: time.Now()}
+	w.showBar(v)
+	from := candidates[i].offset
+	w.wheelTurned(v, to.X-from.X+to.Y-from.Y)
+	w.animate(v)
 }
 
 func (w *window) applyWheelScroll(v *view, to driver.Point) {
 	from := v.offset
-	w.interruptScroll(v) // the wheel takes over
+	w.interruptScrollAnimation(v)
+	v.wheeling = nil
 	if w.scrollTo(v, to) {
 		w.showBar(v)
 		w.wheelTurned(v, v.offset.X-from.X+v.offset.Y-from.Y)
@@ -2381,6 +2412,7 @@ func (w *window) beginPreciseScroll(at driver.Point) preciseScroll {
 		w.engine.Dispatch(preciseWheelEvent(v.id, driver.GestureBegan, v.surfacePoint(at), at, driver.Point{}, modifiers()))
 		return preciseScroll{wheel: v}
 	}
+	w.stopWheelScrolls(scrollsAt(root, at, nil))
 	return preciseScroll{}
 }
 

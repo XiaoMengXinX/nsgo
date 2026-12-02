@@ -1542,13 +1542,14 @@ func TestSelectionItemsKeepTheirPatternWhenUnselected(t *testing.T) {
 	}
 }
 
-func TestScrollMoveIndicatorOnlyContinuesUserMomentum(t *testing.T) {
+func TestScrollMoveIndicatorOnlyContinuesUserScrolling(t *testing.T) {
 	for name, v := range map[string]*view{
 		"app move":      {},
 		"animated move": {scrolling: &scrollbar.OffsetAnimation{}},
 		"user momentum": {scrolling: &scrollbar.OffsetAnimation{Momentum: true}},
+		"mouse wheel":   {wheeling: &scrollbar.OffsetAnimation{}},
 	} {
-		if got := scrollMoveShowsIndicator(v); got != (name == "user momentum") {
+		if got := scrollMoveShowsIndicator(v); got != (name == "user momentum" || name == "mouse wheel") {
 			t.Errorf("%s: scrollMoveShowsIndicator = %v", name, got)
 		}
 	}

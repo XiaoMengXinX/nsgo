@@ -152,8 +152,24 @@ func (w *window) scrollEvent(v *view, kind driver.EventKind) {
 	}
 }
 
-// interruptScroll stops v's snap, zoom animation or the glide a finger let go of, which ends its momentum: the app's ScrollTo, the wheel or the bar takes over, as a finger on the view does (touchDown).
+// interruptScroll stops user scrolling before an app command, touch or scrollbar drag takes over.
 func (w *window) interruptScroll(v *view) {
+	v.wheeling, v.wheel = nil, nil
+	w.interruptScrollAnimation(v)
+}
+
+// stopWheelScrolls gives precise input the displayed offsets, even at an edge
+// where its first delta cannot select a scroll view.
+func (w *window) stopWheelScrolls(under []*view) {
+	for _, v := range under {
+		if v.wheeling != nil {
+			w.interruptScroll(v)
+		}
+	}
+}
+
+// interruptScrollAnimation lets a new wheel turn stop a snap, zoom or touch glide while retaining the wheel's pending settlement.
+func (w *window) interruptScrollAnimation(v *view) {
 	host := scrollbar.InterruptHost{
 		Momentum:       v.scrolling != nil && v.scrolling.Momentum,
 		ClearAnimation: func() { v.scrolling, v.zooming = nil, nil },
@@ -168,17 +184,23 @@ func (w *window) interruptScroll(v *view) {
 // wheelTurned follows a wheel turn that moved snapping view v by d, to
 // settle it once the wheel rests.
 func (w *window) wheelTurned(v *view, d driver.Points) {
-	turning := v.wheel.Turning()
-	v.wheel.Turn(time.Now(), d)
-	if turning {
+	if v.wheel != nil {
+		v.wheel.Turn(time.Now(), d)
 		return
 	}
+	turns := &scrollbar.Wheel{}
+	v.wheel = turns
+	turns.Turn(time.Now(), d)
 	w.onFrame(func(now time.Time) bool {
-		if v.deleted {
+		if v.deleted || v.wheel != turns {
 			return false
 		}
-		velocity, ok := v.wheel.Settled(now)
+		if v.wheeling != nil {
+			return true
+		}
+		velocity, ok := turns.Settled(now)
 		if ok {
+			v.wheel = nil
 			w.settle(v, velocity)
 		}
 		return !ok
@@ -264,12 +286,15 @@ func (w *window) scrollBy(v *view, d driver.Point) {
 	if b := w.barDrag; b != nil && b.v == v {
 		drag = &b.drag
 	}
+	if v.wheeling != nil {
+		scrollbar.RebaseOffset(&v.scroll, v.offset, d, v.wheeling, nil)
+	}
 	w.moveOffset(v, scrollbar.RebaseOffset(&v.scroll, v.offset, d, v.scrolling, drag))
 }
 
-// scrollMoveShowsIndicator reports whether an offset move is the momentum or snap continuation of user scrolling. App-owned ScrollTo, ScrollBy, reveal, inset and animated moves leave the indicator alone.
+// scrollMoveShowsIndicator reports whether an offset move continues a wheel turn, momentum or snap. App-owned ScrollTo, ScrollBy, reveal, inset and animated moves leave the indicator alone.
 func scrollMoveShowsIndicator(v *view) bool {
-	return v.scrolling != nil && v.scrolling.Momentum
+	return v.wheeling != nil || v.scrolling != nil && v.scrolling.Momentum
 }
 
 // setSticky replaces scroll view v's sticky cells; cells no longer

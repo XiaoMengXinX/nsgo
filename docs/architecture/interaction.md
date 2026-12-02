@@ -156,6 +156,8 @@ Apps opt into gamepad focus navigation explicitly with `gamepad.EnableFocusNavig
 
 Windows shows the overlay scroll indicator for user scrolling and its momentum, not app-owned offset changes.
 
+Windows eases whole-notch mouse-wheel turns on its frame clock, accumulating their destination and starting a reversal from the displayed offset. Nested views pass the next turn on when the pending destination reaches an edge. Snapping waits until the eased movement finishes. Sub-notch messages and precise scroll gestures keep their direct offsets and system momentum, and reduced motion keeps whole notches immediate. Hosted web views, multiline editors, `OnWheel` and Ctrl+wheel zoom retain their own handling.
+
 `View.OnWheel`, which NSH lacks, takes the wheel and touchpad scrolls over a view before the scroll views around it, for what pans and zooms itself, such as a flow diagram; a scroll view inside the view takes its own first. `WheelEvent.Delta` is how far the content moves, a notch about 100 points as browsers scroll, and `Touchpad` tells a touch surface's scroll from a wheel's turns. The engine adds queued turns of one view up rather than replacing them.
 
 | Target | Takes | Touchpad | Glide after the fingers |

@@ -603,6 +603,17 @@ func (w *window) tick() {
 				w.restScroll(v)
 			}
 		}
+		if sc := v.wheeling; sc != nil && !v.deleted {
+			at, done := wheelScrollOffset(sc, now)
+			if v.scroll.Behavior.NoScroll {
+				w.interruptScroll(v)
+			} else {
+				w.scrollTo(v, at)
+				if done {
+					v.wheeling = nil
+				}
+			}
+		}
 		if zm := v.zooming; zm != nil && !v.deleted {
 			x := min(float64(now.Sub(zm.start))/float64(scrollbar.Animation), 1)
 			at, z := zm.ease.Step(&v.scroll, v.frame.Size, v.size, scrollbar.EaseOut(x))
@@ -617,7 +628,7 @@ func (w *window) tick() {
 		if keyframed {
 			_, keyframed = v.style.Animation.At(now.Sub(v.keyframeStart))
 		}
-		if v.transition != nil || v.scrolling != nil || v.zooming != nil || v.moving != nil || v.fading != nil || keyframed {
+		if v.transition != nil || v.scrolling != nil || v.wheeling != nil || v.zooming != nil || v.moving != nil || v.fading != nil || keyframed {
 			live = append(live, v)
 		}
 	}

@@ -129,19 +129,22 @@ func scrollCandidateOffset(c scrollCandidate, delta driver.Point, horizontalFall
 	return to, to != c.offset
 }
 
+func hasScrollOnAxis(under []scrollCandidate, horizontal bool) bool {
+	for _, c := range under {
+		if c.scroll.Zooms() || c.scroll.Horizontal == horizontal {
+			return true
+		}
+	}
+	return false
+}
+
 // pickScrollCandidate returns the index of the innermost scroll candidate in under (outermost first) that can move by delta, its next clamped offset, and whether a lone horizontal view fell back to delta.Y. Views along the dominant scroll axis take the scroll first; horizontal views take a vertical scroll only where no vertical view is in under.
 func pickScrollCandidate(under []scrollCandidate, delta driver.Point) (index int, to driver.Point, fallback bool) {
 	if delta.X == 0 && delta.Y == 0 {
 		return -1, driver.Point{}, false
 	}
 	horizontal := absPoints(delta.X) > absPoints(delta.Y)
-	along := false
-	for _, c := range under {
-		if c.scroll.Zooms() || c.scroll.Horizontal == horizontal {
-			along = true
-			break
-		}
-	}
+	along := hasScrollOnAxis(under, horizontal)
 	for i, c := range slices.Backward(under) {
 		if c.scroll.Behavior.NoScroll || !c.scroll.Zooms() && along && c.scroll.Horizontal != horizontal {
 			continue
