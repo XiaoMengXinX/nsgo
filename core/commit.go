@@ -233,6 +233,8 @@ func (t *Tree) shrinkItems(n int) {
 // checkCommit commits again, laying every node out anew and comparing
 // every node, and panics if that finds what the commit's marks missed.
 func (t *Tree) checkCommit() {
+	t.checking = true
+	defer func() { t.checking = false }()
 	sent := len(t.items)
 	frames := map[NodeID]Bounds{}
 	for _, n := range t.nodes {

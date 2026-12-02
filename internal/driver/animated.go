@@ -235,7 +235,7 @@ const (
 	AnimFlattenOffset
 	AnimExtractOffset
 	AnimStopValue
-	// AnimRead answers ID with value Node's value in an EventAnimation.
+	// AnimRead answers ID with Node's current numeric output in an EventAnimation.
 	AnimRead
 	// AnimStart runs Animation as ID; its end is an EventAnimation.
 	AnimStart

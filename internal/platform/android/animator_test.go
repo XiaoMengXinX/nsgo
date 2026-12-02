@@ -102,6 +102,7 @@ func animatorScenario() []animatorBatch {
 			{Kind: driver.AnimSet, Node: a, Value: 30},
 			{Kind: driver.AnimSetOffset, Node: a, Value: 5},
 			{Kind: driver.AnimRead, Node: a, ID: 9},
+			{Kind: driver.AnimRead, Node: 12, ID: 10},
 			start(5, timing(a, 80, 400, driver.Easing{Kind: driver.EasingCubic, Mode: driver.EaseModeOut})),
 			start(7, slowed(timing(f, 5, 2000, driver.Easing{Kind: driver.EasingSteps, Param: 3, Steps: driver.JumpNone}), 20)),
 			// A slowed run moves only on its own frames.

@@ -8,6 +8,250 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/driver"
 )
 
+func TestOverlayOpensAtTranslatedAnchor(t *testing.T) {
+	var anchor, field Ref
+	var positions []OverlayPosition
+	var outside int
+	h := newHost(t, Size{Width: 400, Height: 300}, func(cx *Scope) Node {
+		x := Resist(NewAnimatedValue(cx, -200), -300, 0, 400)
+		y := Interpolate(NewAnimatedValue(cx, 4), Interpolation{Input: []float64{0, 4}, Output: []float64{0, -40}})
+		return View{Children: []Node{
+			View{Style: Style{Position: Absolute, Left: Pt(280), Top: Pt(90),
+				Animated: &AnimatedStyle{TranslateX: x, TranslateY: Constant(0)}},
+				Children: []Node{View{Ref: &anchor, Style: Style{Width: Pt(60), Height: Pt(20),
+					Animated: &AnimatedStyle{TranslateY: y}}}}},
+			Overlay{Anchor: &anchor, Placement: PlaceBottom, Align: AlignStart, TestID: "popup",
+				OnPosition:     func(p OverlayPosition) { positions = append(positions, p) },
+				OnPressOutside: func(Point) { outside++ },
+				Children:       []Node{Input{Ref: &field, Style: Style{Width: Pt(80), Height: Pt(30)}}}},
+		}}
+	})
+	first := h.commit()
+	popup := h.find("popup")
+	if !popup.hidden || len(positions) != 0 {
+		t.Fatalf("popup shown before the translations were read: %v, positions %v", popup.frame, positions)
+	}
+	var replies []driver.Event
+	animator := driver.NewAnimator(func(e driver.Event) { replies = append(replies, e) })
+	for _, it := range first.Items {
+		animator.Apply(it.Animation)
+	}
+	if len(replies) != 2 {
+		t.Fatalf("animation replies = %v, want one for each translated axis", replies)
+	}
+	field.Focus()
+	h.tree.Dispatch(replies[0])
+	if b := h.commit(); !popup.hidden || command(b, driver.ItemFocus) != nil || len(positions) != 0 {
+		t.Fatal("the first read alone placed the overlay or focused its field")
+	}
+	h.tree.Dispatch(replies[1])
+	b := h.commit()
+	if want := (Point{X: 80, Y: 70}); popup.hidden || popup.frame.Origin != want ||
+		len(positions) != 1 || positions[0].Bounds.Origin != want {
+		t.Fatalf("popup hidden=%t frame=%v positions=%v, want shown at %v", popup.hidden, popup.frame, positions, want)
+	}
+	if focus := command(b, driver.ItemFocus); focus == nil || focus.ID != field.n.id {
+		t.Fatal("the popup's field did not receive focus at placement")
+	}
+	h.tree.Dispatch(driver.Event{Kind: driver.EventPressOutside, ID: popup.id, Point: Point{X: 85, Y: 55}})
+	if outside != 0 {
+		t.Fatal("a press on the visible anchor counted as outside")
+	}
+	h.tree.Dispatch(driver.Event{Kind: driver.EventPressOutside, ID: popup.id, Point: Point{X: 285, Y: 95}})
+	if outside != 1 {
+		t.Fatal("a press at the anchor's layout position did not count as outside")
+	}
+}
+
+func TestOverlayAnchorUsesItsTranslatedHost(t *testing.T) {
+	var outside int
+	h := newHost(t, Size{Width: 400, Height: 300}, func(cx *Scope) Node {
+		shift := NewAnimatedValue(cx, 100)
+		return View{TestID: "host", Style: Style{Width: Pt(200), Height: Pt(200),
+			Animated: &AnimatedStyle{TranslateX: shift}}, Children: []Node{
+			Func(func(cx *Scope) Node {
+				cx.Confine()
+				var anchor Ref
+				return Group{
+					View{Ref: &anchor, Style: Style{Width: Pt(60), Height: Pt(20)}},
+					Overlay{Anchor: &anchor, Placement: PlaceBottom, Align: AlignStart, TestID: "popup",
+						Style: Style{Width: Pt(80), Height: Pt(30)}, OnPressOutside: func(Point) { outside++ }},
+				}
+			}),
+		}}
+	})
+	b := h.commit()
+	popup := h.find("popup")
+	if popup.hoist.host != h.find("host") {
+		t.Fatal("popup was not confined to its translated host")
+	}
+	replies := 0
+	animator := driver.NewAnimator(func(e driver.Event) { replies++; h.tree.Dispatch(e) })
+	for _, it := range b.Items {
+		animator.Apply(it.Animation)
+	}
+	h.commit()
+	if replies != 1 || popup.hidden || popup.frame.Origin != (Point{Y: 20}) {
+		t.Fatalf("replies=%d hidden=%t frame=%v, want one read and placement below the anchor in its host", replies, popup.hidden, popup.frame)
+	}
+	h.tree.Dispatch(driver.Event{Kind: driver.EventPressOutside, ID: popup.id, Point: Point{X: 105, Y: 5}})
+	if outside != 0 {
+		t.Fatal("a press on the anchor was outside its translated host")
+	}
+	h.tree.Dispatch(driver.Event{Kind: driver.EventPressOutside, ID: popup.id, Point: Point{X: 170, Y: 5}})
+	if outside != 1 {
+		t.Fatal("a press to the right of the anchor did not count as outside")
+	}
+}
+
+func TestHiddenOverlaySamplesAnchorWhenShown(t *testing.T) {
+	var anchor Ref
+	var shift *AnimatedValue
+	var shown *Signal[bool]
+	h := newHost(t, Size{Width: 400, Height: 300}, func(cx *Scope) Node {
+		shift = NewAnimatedValue(cx, 100)
+		shown = NewSignal(cx, false)
+		return View{Children: []Node{
+			View{Style: Style{Width: Pt(60), Height: Pt(20), Animated: &AnimatedStyle{TranslateX: shift}},
+				Children: []Node{View{Ref: &anchor, Style: Style{Width: Pt(60), Height: Pt(20)}}}},
+			Overlay{Anchor: &anchor, Placement: PlaceBottom, Align: AlignStart, TestID: "tooltip",
+				Style: Style{Width: Pt(80), Height: Pt(30)},
+				StyleFunc: func() Style {
+					if !shown.Get() {
+						return Style{Display: DisplayNone}
+					}
+					return Style{}
+				}},
+		}}
+	})
+	var replies []driver.Event
+	animator := driver.NewAnimator(func(e driver.Event) { replies = append(replies, e) })
+	apply := func(b *driver.MountBatch) int {
+		replies = replies[:0]
+		if b != nil {
+			for _, it := range b.Items {
+				animator.Apply(it.Animation)
+			}
+		}
+		for _, e := range replies {
+			h.tree.Dispatch(e)
+		}
+		return len(replies)
+	}
+
+	// Hidden at mount: no translation read should be issued.
+	if n := apply(h.commit()); n != 0 {
+		t.Fatalf("hidden overlay issued %d animation reads at mount, want 0", n)
+	}
+	tooltip := h.find("tooltip")
+	if !tooltip.hidden {
+		t.Fatal("hidden overlay was shown at mount")
+	}
+
+	// Translation settles to 0 before the overlay is shown.
+	shift.Set(0)
+	shown.Set(true)
+	if n := apply(h.commit()); n != 1 {
+		t.Fatalf("showing hidden overlay issued %d animation reads, want 1", n)
+	}
+	if !tooltip.hidden {
+		t.Fatal("overlay became visible before its opening read completed")
+	}
+	h.commit()
+	if want := (Point{X: 0, Y: 20}); tooltip.hidden || tooltip.frame.Origin != want {
+		t.Fatalf("tooltip hidden=%t frame=%v, want shown at %v", tooltip.hidden, tooltip.frame, want)
+	}
+
+	// Hide, move the anchor again, and reopen: it must read the new offset.
+	shown.Set(false)
+	if n := apply(h.commit()); n != 0 {
+		t.Fatalf("hiding overlay issued %d animation reads, want 0", n)
+	}
+	shift.Set(60)
+	shown.Set(true)
+	if n := apply(h.commit()); n != 1 {
+		t.Fatalf("reopening overlay issued %d animation reads, want 1", n)
+	}
+	h.commit()
+	if want := (Point{X: 60, Y: 20}); tooltip.hidden || tooltip.frame.Origin != want {
+		t.Fatalf("reopened tooltip hidden=%t frame=%v, want shown at %v", tooltip.hidden, tooltip.frame, want)
+	}
+}
+
+func TestOverlayResamplesAnchorOnRelayout(t *testing.T) {
+	var anchor Ref
+	var shift *AnimatedValue
+	var height *Signal[Points]
+	var outside int
+	h := newHost(t, Size{Width: 400, Height: 300}, func(cx *Scope) Node {
+		shift = NewAnimatedValue(cx, 100)
+		height = NewSignal(cx, Points(30))
+		return View{Children: []Node{
+			View{Style: Style{Width: Pt(60), Height: Pt(20), Animated: &AnimatedStyle{TranslateX: shift}},
+				Children: []Node{View{Ref: &anchor, Style: Style{Width: Pt(60), Height: Pt(20)}}}},
+			Overlay{Anchor: &anchor, Placement: PlaceBottom, Align: AlignStart, TestID: "popup",
+				Style:          Style{Width: Pt(80)},
+				StyleFunc:      func() Style { return Style{Height: Pt(height.Get())} },
+				OnPressOutside: func(Point) { outside++ }},
+		}}
+	})
+	var replies []driver.Event
+	animator := driver.NewAnimator(func(e driver.Event) { replies = append(replies, e) })
+	apply := func(b *driver.MountBatch) int {
+		replies = replies[:0]
+		if b != nil {
+			for _, it := range b.Items {
+				animator.Apply(it.Animation)
+			}
+		}
+		for _, e := range replies {
+			h.tree.Dispatch(e)
+		}
+		return len(replies)
+	}
+
+	popup := h.find("popup")
+	if n := apply(h.commit()); n != 1 {
+		t.Fatalf("opening issued %d reads, want 1", n)
+	}
+	h.commit()
+	if want := (Point{X: 100, Y: 20}); popup.hidden || popup.frame.Origin != want {
+		t.Fatalf("initial popup hidden=%t frame=%v, want %v", popup.hidden, popup.frame, want)
+	}
+
+	// Anchor finishes sliding to 0, then a relayout occurs while the popup is open.
+	shift.Set(0)
+	height.Set(40)
+	b := h.commit()
+	if popup.hidden {
+		t.Fatal("open overlay hid itself while refreshing its anchor sample")
+	}
+	if n := apply(b); n != 1 {
+		t.Fatalf("relayout issued %d reads, want 1", n)
+	}
+	h.commit()
+	if want := (Point{X: 0, Y: 20}); popup.hidden || popup.frame.Origin != want {
+		t.Fatalf("resampled popup hidden=%t frame=%v, want %v", popup.hidden, popup.frame, want)
+	}
+	h.tree.Dispatch(driver.Event{Kind: driver.EventPressOutside, ID: popup.id, Point: Point{X: 10, Y: 10}})
+	if outside != 0 {
+		t.Fatal("press on settled anchor counted as outside")
+	}
+	h.tree.Dispatch(driver.Event{Kind: driver.EventPressOutside, ID: popup.id, Point: Point{X: 110, Y: 10}})
+	if outside != 1 {
+		t.Fatal("press on old translated anchor position did not count as outside")
+	}
+
+	// A relayout with no change in translation must not trigger another layout or emit items.
+	height.Set(50)
+	if n := apply(h.commit()); n != 1 {
+		t.Fatalf("second relayout issued %d reads, want 1", n)
+	}
+	if extra := h.tree.Commit(); extra != nil {
+		t.Fatalf("unchanged resample caused an extra commit with %d items", len(extra.Items))
+	}
+}
+
 func TestAnchoredOverlayFollowsVisibleScrollOffset(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

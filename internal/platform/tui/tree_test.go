@@ -218,3 +218,26 @@ func TestCellRenderWideClippingAndReordering(t *testing.T) {
 		t.Fatal("recycled node retained text or parent")
 	}
 }
+
+func TestCellAnimationReadsReportZero(t *testing.T) {
+	tr, events := fixture()
+	*events = nil
+	tr.apply(&driver.MountBatch{Root: 1, Items: []driver.MountItem{{
+		Kind: driver.ItemAnimation,
+		Animation: []driver.AnimationOp{
+			{Kind: driver.AnimCreateValue, Node: 1, Value: 100},
+			{Kind: driver.AnimRead, Node: 1, ID: 7},
+			{Kind: driver.AnimSet, Node: 1, Value: 40},
+			{Kind: driver.AnimRead, Node: 1, ID: 8},
+		},
+	}}})
+	if len(*events) != 2 {
+		t.Fatalf("animation read events = %+v, want 2", *events)
+	}
+	for i, wantID := range []uint32{7, 8} {
+		ev := (*events)[i]
+		if ev.Kind != driver.EventAnimation || ev.Count != wantID || ev.Value != 0 || !ev.Finished {
+			t.Fatalf("event[%d] = %+v, want finished zero EventAnimation for ID %d", i, ev, wantID)
+		}
+	}
+}

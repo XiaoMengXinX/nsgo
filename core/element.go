@@ -921,6 +921,10 @@ func Src(uri string) ImageSource { return ImageSource{URI: uri} }
 
 // Overlay floats its children above everything in the nearest Modal or the surface, or a confined owner's in its frame when that is nearer (Scope.Confine), outside the flow: placed beside Anchor on Placement, or by its style's Top, Right, Bottom and Left without one. It never closes itself; the app removes it.
 type Overlay struct {
+	// Anchor's animated translations (Style.Animated.TranslateX and TranslateY,
+	// not static Transform translations or scales) and those of its ancestors
+	// are sampled when the overlay opens and on later relayouts. It does not
+	// subscribe to animation frames.
 	Anchor *Ref
 	// AnchorContent places it against the box around what Anchor holds
 	// rather than Anchor's own: a popup's trigger, a view its column

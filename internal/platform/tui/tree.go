@@ -162,6 +162,14 @@ func (t *tree) apply(b *driver.MountBatch) {
 			}
 		case driver.ItemNotificationPermission, driver.ItemShowNotification:
 			t.emit(driver.NoNotification(&it))
+		case driver.ItemAnimation:
+			// The terminal backend does not apply animated transforms, so
+			// every bound node evaluates to 0 in its layout coordinates.
+			for _, op := range it.Animation {
+				if op.Kind == driver.AnimRead {
+					t.emit(driver.Event{Kind: driver.EventAnimation, Count: op.ID, Finished: true})
+				}
+			}
 		default:
 			if v == nil {
 				continue

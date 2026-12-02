@@ -624,8 +624,8 @@ final class Animator {
             }
             case READ: {
                 double v = 0;
-                ANode n = value(o.node);
-                if (n != null) v = n.value + n.offset;
+                ANode n = nodes.get(o.node);
+                if (n != null) v = eval(n);
                 report.report(o.id, (float) v, true);
                 break;
             }

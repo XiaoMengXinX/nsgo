@@ -242,8 +242,8 @@ func (a *Animator) apply(o *AnimationOp) {
 		a.touch()
 	case AnimRead:
 		v := 0.0
-		if n := a.value(o.Node); n != nil {
-			v = n.value + n.offset
+		if n := a.nodes[o.Node]; n != nil {
+			v, _ = a.eval(n)
 		}
 		a.report(Event{Kind: EventAnimation, Count: o.ID, Value: float32(v), Finished: true})
 	case AnimStart:

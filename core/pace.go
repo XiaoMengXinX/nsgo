@@ -213,6 +213,12 @@ func (t *Tree) makeCommanded() {
 			if n == nil || n.deleted || t.detached(n) && (!n.created || commandNeedsPlacement(it.Kind)) {
 				continue
 			}
+			switch it.Kind {
+			case driver.ItemFocus, driver.ItemBlur, driver.ItemAccessibilityFocus:
+				if deferOverlayFocus(n, it) {
+					continue
+				}
+			}
 			if it.Kind == driver.ItemFocus && n.input != nil && n.hidden {
 				continue
 			}

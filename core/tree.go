@@ -153,8 +153,8 @@ type Tree struct {
 	sticky  map[*node]bool
 	stuckIn []*node
 	// full has the next commit resolve and compare every node; fullRound
-	// the round running.
-	full, fullRound bool
+	// the round running; checking is set during checkCommit's verification pass.
+	full, fullRound, checking bool
 	// boundaries are the relayout boundaries a change inside marked.
 	boundaries []*node
 	canvases   []*node
