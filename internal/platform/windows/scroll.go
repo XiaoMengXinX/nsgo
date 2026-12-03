@@ -158,12 +158,18 @@ func (w *window) interruptScroll(v *view) {
 	w.interruptScrollAnimation(v)
 }
 
-// stopWheelScrolls gives precise input the displayed offsets, even at an edge
-// where its first delta cannot select a scroll view.
-func (w *window) stopWheelScrolls(under []*view) {
+// stopWheelScrolls stops the wheel's eased movement of the views in under at
+// their displayed offsets, for a reversed turn or precise input, even at an
+// edge where its first delta cannot select a scroll view. Each view but
+// target, which the new input moves and settles, settles where it stopped:
+// a snapping view snaps and every view reports its scroll's end.
+func (w *window) stopWheelScrolls(under []*view, target *view) {
 	for _, v := range under {
 		if v.wheeling != nil {
 			w.interruptScroll(v)
+			if v != target {
+				w.settle(v, 0)
+			}
 		}
 	}
 }

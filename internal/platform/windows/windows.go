@@ -2312,8 +2312,9 @@ func (w *window) wheel(at driver.Point, notches driver.Points, tilt bool) {
 	smooth := notches == driver.Points(math.Trunc(float64(notches))) && !w.motionReduced()
 	under := scrollsAt(root, at, nil)
 	if !smooth {
-		w.stopWheelScrolls(under)
-		if v, to := wheelTurn(under, notches, tilt); v != nil {
+		v, to := wheelTurn(under, notches, tilt)
+		w.stopWheelScrolls(under, v)
+		if v != nil {
 			w.applyWheelScroll(v, to)
 		}
 		return
@@ -2324,18 +2325,23 @@ func (w *window) wheel(at driver.Point, notches driver.Points, tilt bool) {
 		candidates[i] = v.scrollCandidate()
 	}
 	horizontalFallback := !tilt && !hasScrollOnAxis(candidates, false)
+	var reversed []*view
 	for i, v := range under {
-		var reversed bool
-		candidates[i], reversed = wheelScrollCandidate(candidates[i], v.wheeling, delta, horizontalFallback)
-		if reversed {
-			w.interruptScroll(v)
+		var back bool
+		candidates[i], back = wheelScrollCandidate(candidates[i], v.wheeling, delta, horizontalFallback)
+		if back {
+			reversed = append(reversed, v)
 		}
 	}
 	i, to, _ := pickScrollCandidate(candidates, delta)
-	if i < 0 {
+	var v *view
+	if i >= 0 {
+		v = under[i]
+	}
+	w.stopWheelScrolls(reversed, v)
+	if v == nil {
 		return
 	}
-	v := under[i]
 	w.interruptScrollAnimation(v)
 	v.wheeling = &scrollbar.OffsetAnimation{From: v.offset, To: to, Start: time.Now()}
 	w.showBar(v)
@@ -2412,7 +2418,7 @@ func (w *window) beginPreciseScroll(at driver.Point) preciseScroll {
 		w.engine.Dispatch(preciseWheelEvent(v.id, driver.GestureBegan, v.surfacePoint(at), at, driver.Point{}, modifiers()))
 		return preciseScroll{wheel: v}
 	}
-	w.stopWheelScrolls(scrollsAt(root, at, nil))
+	w.stopWheelScrolls(scrollsAt(root, at, nil), nil)
 	return preciseScroll{}
 }
 

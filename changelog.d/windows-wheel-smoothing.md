@@ -1,3 +1,3 @@
 ### Fixed
 
-- Smooth discrete mouse-wheel scrolling in Windows scroll views.
+- Ease mouse-wheel notches in Windows scroll views instead of jumping a notch at a time (#3003 by @XiaoMengXinX).
