@@ -25,6 +25,7 @@ import android.widget.EditText;
 import android.widget.ScrollView;
 import java.io.DataInputStream;
 import java.io.IOException;
+import java.util.ArrayList;
 
 /**
  * An input's EditText, as NSH's InputBox: it counts the user's edits,
@@ -67,6 +68,8 @@ final class InputField extends EditText {
     /** The text as last reported or set. */
     private String known = "";
     private boolean multiline;
+    private int maxLength;
+    private InputFilter.LengthFilter lengthFilter;
     private int submit = BLUR_AND_SUBMIT;
     private boolean applying, configured;
     private boolean inComposition;
@@ -400,7 +403,8 @@ final class InputField extends EditText {
         padLeft = in.readFloat();
 
         boolean restart = configured && multiline && this.submit != submit;
-        if (this.multiline != multiline) {
+        boolean lineModeChanged = this.multiline != multiline;
+        if (lineModeChanged) {
             scrollReported = false;
             lastScrollX = 0;
             lastScrollY = 0;
@@ -429,19 +433,25 @@ final class InputField extends EditText {
         if ((readonly || disabled) && inComposition) {
             endComposition();
         }
-        int selection = getSelectionEnd();
-        // Before the input type: setSingleLine replaces a password's
-        // transformation.
-        applying = true;
-        setSingleLine(!multiline);
-        if (multiline) {
-            setMaxLines(Integer.MAX_VALUE);
-            setVerticalScrollBarEnabled(false);
+        boolean typeChanged = getInputType() != type;
+        if (lineModeChanged || typeChanged) {
+            int selection = getSelectionEnd();
+            // Before the input type: setSingleLine replaces a password's
+            // transformation, and repeating it while single-line on API 37
+            // can re-add TextView's LengthFilter via setText and end IME composition.
+            applying = true;
+            if (lineModeChanged) {
+                setSingleLine(!multiline);
+                if (multiline) {
+                    setMaxLines(Integer.MAX_VALUE);
+                    setVerticalScrollBarEnabled(false);
+                }
+            }
+            // Setting the input type restarts the keyboard, so only on change.
+            if (typeChanged) setInputType(type);
+            if (selection >= 0 && selection <= length()) setSelection(selection);
+            applying = false;
         }
-        // Setting the input type restarts the keyboard, so only on change.
-        if (getInputType() != type) setInputType(type);
-        if (selection >= 0 && selection <= length()) setSelection(selection);
-        applying = false;
         int ime;
         switch (returnKey) {
             case 1: ime = EditorInfo.IME_ACTION_DONE; break;
@@ -451,8 +461,8 @@ final class InputField extends EditText {
             case 5: ime = EditorInfo.IME_ACTION_SEND; break;
             default: ime = multiline && submit == NEWLINE ? EditorInfo.IME_ACTION_NONE : EditorInfo.IME_ACTION_DONE;
         }
-        setImeOptions(ime);
-        setFilters(maxLength > 0 ? new InputFilter[] {new InputFilter.LengthFilter(maxLength)} : new InputFilter[0]);
+        if (getImeOptions() != ime) setImeOptions(ime);
+        applyMaxLength(maxLength, lineModeChanged);
         // Without a key listener the field takes no input but still selects.
         if (readonly) setKeyListener(null);
         setEnabled(!disabled);
@@ -486,6 +496,29 @@ final class InputField extends EditText {
             InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
             if (imm != null) imm.restartInput(this);
         }
+    }
+
+    /**
+     * Updates the app-configured LengthFilter while preserving any filters
+     * TextView itself installs (such as its single-line LengthFilter on API 37).
+     */
+    private void applyMaxLength(int maxLength, boolean lineModeChanged) {
+        int want = Math.max(0, maxLength);
+        if (want == this.maxLength && (!lineModeChanged || lengthFilter == null)) {
+            return;
+        }
+        InputFilter[] existing = getFilters();
+        ArrayList<InputFilter> next = new ArrayList<>((existing != null ? existing.length : 0) + 1);
+        if (existing != null) {
+            for (InputFilter f : existing) {
+                if (f != null && f != lengthFilter) next.add(f);
+            }
+        }
+        InputFilter.LengthFilter replacement = want > 0 ? new InputFilter.LengthFilter(want) : null;
+        if (replacement != null) next.add(replacement);
+        lengthFilter = replacement;
+        this.maxLength = want;
+        setFilters(next.toArray(new InputFilter[0]));
     }
 
     boolean multiline() {

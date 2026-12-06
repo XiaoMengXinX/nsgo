@@ -45,18 +45,49 @@ public class EditText extends View {
     private final SimpleEditable text = new SimpleEditable();
     private final List<TextWatcher> watchers = new ArrayList<>();
     private int inputType;
+    private int imeOptions;
+    private InputFilter[] filters = new InputFilter[0];
     private int selStart = 0, selEnd = 0;
     public boolean notifyWatcherOnClearComposing;
+    public int singleLineCalls;
+    public int setFiltersCalls;
+    public int setSelectionCalls;
 
     public EditText(Context context) { super(context); }
 
     public void setFallbackLineSpacing(boolean enabled) {}
-    public void setSingleLine(boolean singleLine) {}
+    public void setSingleLine(boolean singleLine) {
+        singleLineCalls++;
+        if (singleLine) {
+            // Mirrors Android 17 TextView.applySingleLine(): when no LengthFilter is
+            // present, it installs a system single-line LengthFilter and resets text
+            // via setText(getText()), clearing any active IME composing span.
+            boolean hasLength = false;
+            for (InputFilter f : filters) {
+                if (f instanceof InputFilter.LengthFilter) {
+                    hasLength = true;
+                    break;
+                }
+            }
+            if (!hasLength) {
+                InputFilter[] next = new InputFilter[filters.length + 1];
+                System.arraycopy(filters, 0, next, 0, filters.length);
+                next[filters.length] = new InputFilter.LengthFilter(5000);
+                filters = next;
+                setText(getText().toString());
+            }
+        }
+    }
     public void setMaxLines(int maxLines) {}
     public void setInputType(int type) { this.inputType = type; }
     public int getInputType() { return inputType; }
-    public void setImeOptions(int imeOptions) {}
-    public void setFilters(InputFilter[] filters) {}
+    public void setImeOptions(int imeOptions) { this.imeOptions = imeOptions; }
+    public int getImeOptions() { return imeOptions; }
+    public void setFilters(InputFilter[] filters) {
+        setFiltersCalls++;
+        this.filters = filters != null ? filters : new InputFilter[0];
+    }
+    public InputFilter[] getFilters() { return filters; }
     public void setKeyListener(KeyListener listener) {}
     public void setHintTextColor(int color) {}
     public void setCursorVisible(boolean visible) {}
@@ -88,6 +119,7 @@ public class EditText extends View {
     }
 
     public void setSelection(int start, int end) {
+        setSelectionCalls++;
         selStart = start;
         selEnd = end;
         onSelectionChanged(start, end);

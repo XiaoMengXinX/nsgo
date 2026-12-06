@@ -1,7 +1,9 @@
 package dev.oneo.nsgo;
 
 import android.content.Context;
+import android.text.InputFilter;
 import android.view.KeyEvent;
+import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import java.io.ByteArrayInputStream;
@@ -59,10 +61,14 @@ public final class InputFieldCheck {
         }
 
         void configure(boolean readonly, boolean disabled) throws IOException {
+            configure(false, 0, readonly, disabled);
+        }
+
+        void configure(boolean multiline, int maxLength, boolean readonly, boolean disabled) throws IOException {
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
             DataOutputStream out = new DataOutputStream(buf);
-            out.writeByte(0); // single-line
-            out.writeInt(0);  // maxLength
+            out.writeByte(multiline ? 1 : 0);
+            out.writeInt(maxLength);
             out.writeByte(InputField.BLUR_AND_SUBMIT);
             out.writeByte(0); // returnKey
             out.writeByte(0); // capitalize
@@ -164,6 +170,60 @@ public final class InputFieldCheck {
             f.field.clearFocus();
             expect("readonly-then-blur", f.events, "focus", "comp:ni", "change:ni", "comp:end", "blur");
             expectText("readonly-then-blur", f.field, "ni");
+        }
+
+        // 7. Reconfiguring a single-line input during composition (e.g. width change when a clear button
+        // appears) must not repeat setSingleLine, drop the system LengthFilter, or clear the composing span.
+        {
+            Fixture f = new Fixture(false);
+            f.configure(false, 0, false, false);
+            int singleBefore = f.field.singleLineCalls;
+            int filtersBefore = f.field.setFiltersCalls;
+            int selBefore = f.field.setSelectionCalls;
+            f.ic.setComposingText("n", 1);
+            // Layout relayout re-runs configure with unchanged single-line / maxLength settings.
+            f.configure(false, 0, false, false);
+            if (BaseInputConnection.getComposingSpanStart(f.field.getText()) != 0
+                    || BaseInputConnection.getComposingSpanEnd(f.field.getText()) != 1) {
+                throw new AssertionError("reconfigure cleared composing span on API 37 single-line field");
+            }
+            if (f.field.singleLineCalls != singleBefore || f.field.setFiltersCalls != filtersBefore
+                    || f.field.setSelectionCalls != selBefore) {
+                throw new AssertionError("reconfigure redundantly reset field: singleLine="
+                        + (f.field.singleLineCalls - singleBefore)
+                        + " filters=" + (f.field.setFiltersCalls - filtersBefore)
+                        + " selection=" + (f.field.setSelectionCalls - selBefore));
+            }
+            boolean hasSystemLength = false;
+            for (InputFilter filter : f.field.getFilters()) {
+                if (filter instanceof InputFilter.LengthFilter && ((InputFilter.LengthFilter) filter).max == 5000) {
+                    hasSystemLength = true;
+                }
+            }
+            if (!hasSystemLength) {
+                throw new AssertionError("configure with maxLength=0 stripped the system single-line LengthFilter");
+            }
+            f.ic.setComposingText("ni", 1);
+            expectText("compose-after-reconfigure", f.field, "ni");
+        }
+
+        // 8. Setting, updating and clearing app maxLength preserves system filters.
+        {
+            Fixture f = new Fixture(false);
+            f.configure(false, 20, false, false);
+            if (f.field.getFilters().length != 2) {
+                throw new AssertionError("maxLength=20 filters = " + f.field.getFilters().length + ", want 2");
+            }
+            f.configure(false, 50, false, false);
+            if (f.field.getFilters().length != 2
+                    || ((InputFilter.LengthFilter) f.field.getFilters()[1]).max != 50) {
+                throw new AssertionError("maxLength=50 did not replace app LengthFilter");
+            }
+            f.configure(false, 0, false, false);
+            if (f.field.getFilters().length != 1
+                    || ((InputFilter.LengthFilter) f.field.getFilters()[0]).max != 5000) {
+                throw new AssertionError("maxLength=0 did not preserve system LengthFilter");
+            }
         }
     }
 }
