@@ -371,6 +371,10 @@ func (v *rv) touchDown() {
 }
 
 func (v *rv) touchUp() {
+	// A sweep extends the word of a long press while its finger stays down: a later touch scrolls or taps. The press also ends as the sweep takes its touch.
+	if !v.touch.sweeping {
+		v.touch.hasSweep = false
+	}
 	open := v.touch.menuOnLift && !v.touch.sweeping
 	v.touch.menuOnLift = false
 	if open {
