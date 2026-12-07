@@ -402,7 +402,7 @@ func (v *rv) onRange(pt core.Point, from, to int) bool {
 }
 
 func (v *rv) pressDown(pt core.Point, clicks int, mods core.Modifiers) {
-	v.sinkRef.Focus()
+	defer v.focusAtSelection()
 	x, y := float64(pt.X), float64(pt.Y)
 	pos, ok := v.PosAtCoords(x, y)
 	if !ok {
