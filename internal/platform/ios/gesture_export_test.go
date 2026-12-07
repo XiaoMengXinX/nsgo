@@ -45,3 +45,24 @@ func HoldPanForTest(testID string) (func(), func() bool) {
 	}
 	return remove, held
 }
+
+// ResetActivePanForTest marks the pan gate of view testID active and invokes
+// UIKit's reset on it, as happens when another recognizer or system gesture
+// resets an active pan without delivering touchesEnded:/touchesCancelled:.
+func ResetActivePanForTest(testID string) bool {
+	var ok bool
+	onMainSync(func() {
+		for _, w := range runner.views {
+			if w != nil && w.pan != 0 && w.props.TestID == testID {
+				if g := gates[w.pan]; g != nil {
+					g.active = true
+					g.at = driver.Point{X: 20}
+					w.pan.Send(sel("reset"))
+					ok = !g.active
+				}
+				break
+			}
+		}
+	})
+	return ok
+}

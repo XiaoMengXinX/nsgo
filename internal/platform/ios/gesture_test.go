@@ -44,3 +44,26 @@ func TestPanGateReleasesWhatItHoldsWhenItGoesAway(t *testing.T) {
 	app.Post(hide)
 	app.WaitUntil(wait, func() bool { return !held() })
 }
+
+// Resetting an active pan gate without touchesEnded/touchesCancelled still cancels the pan.
+func TestPanGateResetCancelsActivePan(t *testing.T) {
+	const wait = 5 * time.Second
+	var phases []core.GesturePhase
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return core.View{
+			TestID: "pane",
+			OnPan: func(e core.PanEvent) {
+				phases = append(phases, e.Phase)
+			},
+			Style: core.Style{Width: core.Pt(120), Height: core.Pt(120)},
+		}
+	})
+	app.WaitFor("id:pane", wait)
+
+	if !ios.ResetActivePanForTest("pane") {
+		t.Fatal("the pane view has no pan gate or stayed active after reset")
+	}
+	app.WaitUntil(wait, func() bool {
+		return len(phases) == 1 && phases[0] == core.GestureCancelled
+	})
+}

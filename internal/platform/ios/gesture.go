@@ -27,8 +27,11 @@ type panGate struct {
 	finger   objc.ID // the touch followed, retained
 	start    apple.CGPoint
 	at       driver.Point
+	local    driver.Point
+	page     driver.Point
 	velocity driver.Point
 	time     float64
+	active   bool // GestureBegan was delivered and no terminal phase has followed
 	// scroll is the scroll view a handing off pan's finger went down in,
 	// retained, and offset how far it was from its top; consuming is set
 	// while the drag is past that and moves the pan.
@@ -48,6 +51,7 @@ var (
 	selState, selSetState = sel("state"), sel("setState:")
 	selTimestamp          = sel("timestamp")
 	selView               = sel("view")
+	selPanAction          = sel("nsgoPan:")
 	selPinchAction        = sel("nsgoPinch:")
 	selRotateAction       = sel("nsgoRotate:")
 	selHoverAction        = sel("nsgoHover:")
@@ -68,6 +72,10 @@ func registerGestures() {
 		{Cmd: sel("reset"), Fn: func(self objc.ID, cmd objc.SEL) {
 			apple.Super(self, cmd)
 			if g := gates[self]; g != nil {
+				if g.active {
+					g.active = false
+					g.report(driver.GestureCancelled, driver.Point{})
+				}
 				g.release()
 			}
 		}},
@@ -111,6 +119,7 @@ func (g *panGate) handOff(touch objc.ID) {
 
 // release lets go of the touch g follows and ends its handoff.
 func (g *panGate) release() {
+	g.active = false
 	if g.finger != 0 {
 		g.finger.Send(selRelease)
 		g.finger = 0
@@ -161,6 +170,7 @@ func pinTop(scroll objc.ID) bool {
 // recognizers, whose target and delegate they are.
 func gestureMethods() []objc.MethodDef {
 	return []objc.MethodDef{
+		{Cmd: selPanAction, Fn: panned},
 		{Cmd: selPinchAction, Fn: func(self objc.ID, _ objc.SEL, r objc.ID) {
 			transformed(self, r, driver.EventPinch, sel("scale"))
 		}},
@@ -237,7 +247,7 @@ func (v *view) setGestures(m driver.EventMask) {
 		return objc.ID(class).Send(selAlloc).Send(sel("initWithTarget:action:"), target, a)
 	}
 	toggle(m.Has(driver.EventPan), &v.pan, func() objc.ID {
-		r := newRecognizer(classPanGate, 0)
+		r := newRecognizer(classPanGate, selPanAction)
 		// The views below keep their touches until the pan activates.
 		r.Send(sel("setDelaysTouchesEnded:"), false)
 		gates[r] = &panGate{view: v}
@@ -306,6 +316,54 @@ func hovered(self objc.ID, _ objc.SEL, r objc.ID) {
 	}
 }
 
+func (g *panGate) updateLocations() {
+	if g.finger == 0 || g.view == nil || g.view.surface == nil {
+		return
+	}
+	local := objc.Send[apple.CGPoint](g.finger, selLocationInView, g.view.native)
+	page := objc.Send[apple.CGPoint](g.finger, selLocationInView, g.view.surface.native)
+	g.local = driver.Point{X: driver.Points(local.X), Y: driver.Points(local.Y)}
+	g.page = driver.Point{X: driver.Points(page.X), Y: driver.Points(page.Y)}
+}
+
+func (g *panGate) report(phase driver.GesturePhase, velocity driver.Point) {
+	if g.view == nil {
+		return
+	}
+	g.updateLocations()
+	at := g.at
+	if phase == driver.GestureBegan || phase == driver.GestureChanged {
+		at = g.handedOff(at)
+	} else if g.scroll != 0 {
+		at.Y = max(at.Y-g.offset, 0)
+	}
+	g.view.report(driver.Event{
+		Kind:         driver.EventPan,
+		Phase:        phase,
+		Point:        at,
+		Position:     g.local,
+		PagePosition: g.page,
+		Velocity:     velocity,
+	})
+}
+
+func panned(self objc.ID, _ objc.SEL, r objc.ID) {
+	g := gates[r]
+	if g == nil {
+		return
+	}
+	phase, nextActive, ok := panGatePhase(objc.Send[int](r, selState), g.active)
+	if !ok {
+		return
+	}
+	g.active = nextActive
+	velocity := g.velocity
+	if phase == driver.GestureCancelled {
+		velocity = driver.Point{}
+	}
+	g.report(phase, velocity)
+}
+
 func gateBegan(self objc.ID, _ objc.SEL, touches, _ objc.ID) {
 	g := gates[self]
 	if g == nil || g.finger != 0 {
@@ -314,8 +372,10 @@ func gateBegan(self objc.ID, _ objc.SEL, touches, _ objc.ID) {
 	touch := touches.Send(selAnyObject)
 	g.finger = touch.Send(sel("retain"))
 	g.start = objc.Send[apple.CGPoint](touch, selLocationInView, objc.ID(0))
-	g.at, g.velocity = driver.Point{}, driver.Point{}
+	g.at, g.local, g.page, g.velocity = driver.Point{}, driver.Point{}, driver.Point{}, driver.Point{}
+	g.active = false
 	g.time = objc.Send[float64](touch, selTimestamp)
+	g.updateLocations()
 	g.handOff(touch)
 }
 
@@ -337,24 +397,17 @@ func gateMoved(self objc.ID, _ objc.SEL, _, _ objc.ID) {
 		g.velocity = driver.Point{X: inst.X*0.7 + g.velocity.X*0.3, Y: inst.Y*0.7 + g.velocity.Y*0.3}
 	}
 	g.at, g.time = d, now
-	phase := driver.GestureChanged
+	g.updateLocations()
 	if state == statePossible {
 		switch g.view.activation.Decide(d) {
 		case 1:
-			phase = driver.GestureBegan
 			self.Send(selSetState, stateBegan)
 		case -1:
 			self.Send(selSetState, stateFailed)
-			return
-		default:
-			return
 		}
-	} else {
-		self.Send(selSetState, stateChanged)
+		return
 	}
-	local := objc.Send[apple.CGPoint](g.finger, selLocationInView, g.view.native)
-	page := objc.Send[apple.CGPoint](g.finger, selLocationInView, g.view.surface.native)
-	g.view.report(driver.Event{Kind: driver.EventPan, Phase: phase, Point: g.handedOff(d), Position: driver.Point{X: driver.Points(local.X), Y: driver.Points(local.Y)}, PagePosition: driver.Point{X: driver.Points(page.X), Y: driver.Points(page.Y)}, Velocity: g.velocity})
+	self.Send(selSetState, stateChanged)
 }
 
 // handedOff is how far drag d moves the pan: past what the scroll view it
@@ -384,22 +437,12 @@ func gateLifted(self, touches objc.ID, how int) {
 		self.Send(selSetState, stateFailed)
 		return
 	}
-	self.Send(selSetState, how)
-	phase, velocity := driver.GestureEnded, g.velocity
-	if how == stateCancelled {
-		phase = driver.GestureCancelled
-	}
 	// A drag that stopped before the finger lifted is no flick.
 	if objc.Send[float64](g.finger, selTimestamp)-g.time > 0.05 {
-		velocity = driver.Point{}
+		g.velocity = driver.Point{}
 	}
-	at := g.at
-	if g.scroll != 0 {
-		at.Y = max(at.Y-g.offset, 0)
-	}
-	local := objc.Send[apple.CGPoint](g.finger, selLocationInView, g.view.native)
-	page := objc.Send[apple.CGPoint](g.finger, selLocationInView, g.view.surface.native)
-	g.view.report(driver.Event{Kind: driver.EventPan, Phase: phase, Point: at, Position: driver.Point{X: driver.Points(local.X), Y: driver.Points(local.Y)}, PagePosition: driver.Point{X: driver.Points(page.X), Y: driver.Points(page.Y)}, Velocity: velocity})
+	g.updateLocations()
+	self.Send(selSetState, how)
 }
 
 // gateHoldsBack reports whether other is the pan of a scroll view around
