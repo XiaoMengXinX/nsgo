@@ -12,6 +12,8 @@ const (
 	doubleTapWindow = 300 * time.Millisecond
 	// doubleTapSlop is how far from the first tap, in points, a second one still counts.
 	doubleTapSlop = 24.0
+	// sweepSlop is how far a long press's finger moves, in points, before it sweeps.
+	sweepSlop = 8.0
 	// wordSlop is how far beside a word's box a long press still lands on the word.
 	wordSlop = 4.0
 	// handleWidth is the width of a handle's touch hit area, centered on its end.
@@ -60,12 +62,14 @@ type editMenuState struct {
 
 // touchState holds a View's touch selection, handles, long-press sweep and edit menu state.
 type touchState struct {
-	hasRange   bool
-	from, to   int
-	drag       *handleDrag
-	hasSweep   bool
-	sweepFrom  int
-	sweepTo    int
+	hasRange  bool
+	from, to  int
+	drag      *handleDrag
+	hasSweep  bool
+	sweepFrom int
+	sweepTo   int
+	// pressPage is where on the page the long press that armed the sweep is held.
+	pressPage  core.Point
 	hasLastTap bool
 	lastTap    core.Point
 	lastTapAt  time.Time
@@ -273,8 +277,9 @@ func (v *rv) tap(pt, page core.Point, mods core.Modifiers, clicks int) {
 }
 
 // longPress selects the word (or selectable leaf) under the finger, or places the caret on blank space, arms a word-by-word sweep, and opens the edit menu on lift.
-func (v *rv) longPress(pt, _ core.Point) {
+func (v *rv) longPress(pt, page core.Point) {
 	v.forgetTap()
+	v.touch.pressPage = page
 	v.sinkRef.Focus()
 	x, y := float64(pt.X), float64(pt.Y)
 	st := v.s.State()
@@ -360,8 +365,9 @@ func (v *rv) takeTouchSelection() {
 	v.openEditMenu()
 }
 
-func (v *rv) sweepArmed() bool {
-	return v.touch.hasSweep
+// sweepArmed reports whether a move to page sweeps on from a long press: its finger has left where it pressed. The content moving under a finger held still, as when the keyboard the press brings up scrolls the page, sweeps nothing.
+func (v *rv) sweepArmed(page core.Point) bool {
+	return v.touch.hasSweep && !nearPoint(v.touch.pressPage, page, sweepSlop)
 }
 
 func (v *rv) touchDown() {

@@ -924,7 +924,7 @@ func (v *rv) contentBox() core.Node {
 		box.OnPress = func(e core.PressEvent) { v.tap(e.Position, e.PagePosition, e.Modifiers, e.Clicks) }
 		box.OnLongPress = func(e core.PressEvent) { v.longPress(e.Position, e.PagePosition) }
 		box.Responder = &core.Responder{
-			Claims:      []core.TouchClaim{{OnMove: true, Ask: func(core.ResponderEvent) bool { return v.sweepArmed() }}},
+			Claims:      []core.TouchClaim{{OnMove: true, Ask: func(e core.ResponderEvent) bool { return v.sweepArmed(e.PagePosition) }}},
 			OnGrant:     func(e core.ResponderEvent) { v.beginSweep(); v.sweepTo(e.PagePosition) },
 			OnMove:      func(e core.ResponderEvent) { v.sweepTo(e.PagePosition) },
 			OnRelease:   func(core.ResponderEvent) { v.endSweep() },
