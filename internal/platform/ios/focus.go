@@ -74,6 +74,7 @@ func pressMethods() []objc.MethodDef {
 			}
 			v.pressing.Store(true)
 			v.longFired.Store(false)
+			v.pressMoved.Store(false)
 			// A press from the remote is at the view's origin, with no keys, as one from a screen reader.
 			v.pressAt = &driver.Event{Index: -1, Count: 1}
 			v.beginPress()
@@ -188,7 +189,7 @@ func (v *view) beginPress() {
 		e, long := v.surface.engine, *v.pressAt
 		long.Kind, long.ID = driver.EventLongPress, v.id
 		time.AfterFunc(v.longPressDelay(), func() {
-			if v.pressing.Load() && v.longFired.CompareAndSwap(false, true) {
+			if v.pressing.Load() && !v.pressMoved.Load() && v.longFired.CompareAndSwap(false, true) {
 				e.Dispatch(long)
 			}
 		})

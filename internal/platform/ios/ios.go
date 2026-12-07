@@ -7,6 +7,7 @@
 package ios
 
 import (
+	"math"
 	"runtime"
 	"slices"
 	"strings"
@@ -65,8 +66,12 @@ type view struct {
 
 	pressing  atomic.Bool
 	longFired atomic.Bool
-	pressAt   *driver.Event // where the press began, and how (nil when idle)
-	overflow  driver.Bounds // where its children reach outside it (ItemOverflow)
+	// pressFrom is where in the window the press began, and pressMoved
+	// that its touch has since moved further than a long press allows.
+	pressFrom  apple.CGPoint
+	pressMoved atomic.Bool
+	pressAt    *driver.Event // where the press began, and how (nil when idle)
+	overflow   driver.Bounds // where its children reach outside it (ItemOverflow)
 
 	// transformedKids is ItemOverflow's Transformed: a child may be drawn transformed, outside overflow.
 	transformedKids bool
@@ -401,6 +406,7 @@ func loadUIKit() {
 	common := []objc.MethodDef{
 		{Cmd: sel("hitTest:withEvent:"), Fn: hitTest},
 		{Cmd: sel("touchesBegan:withEvent:"), Fn: touchesBegan},
+		{Cmd: sel("touchesMoved:withEvent:"), Fn: touchesMoved},
 		{Cmd: sel("touchesEnded:withEvent:"), Fn: touchesEnded},
 		{Cmd: sel("touchesCancelled:withEvent:"), Fn: touchesCancelled},
 	}
@@ -2328,13 +2334,37 @@ func touchesBegan(self objc.ID, cmd objc.SEL, touches, event objc.ID) {
 	}
 	v.pressing.Store(true)
 	v.longFired.Store(false)
+	v.pressMoved.Store(false)
 	touch := touches.Send(selAnyObject)
+	v.pressFrom = objc.Send[apple.CGPoint](touch, selLocationInView, objc.ID(0))
 	ev := v.pointer(driver.EventPressDown, touch, event)
 	ev.Count = uint32(max(objc.Send[int](touch, sel("tapCount")), 1))
 	// A long press on a text's span is the span's.
 	ev.Index = v.indexAt(objc.Send[apple.CGPoint](touch, selLocationInView, self))
 	v.pressAt = &ev
 	v.beginPress()
+}
+
+// longPressSlop is how far a held touch may move and still be a long
+// press, UILongPressGestureRecognizer's allowableMovement.
+const longPressSlop = 10
+
+// touchesMoved ends the wait for a long press once the touch leaves where
+// it landed: a touch a responder or a pan holds is never cancelled, and its
+// drag is no long press of the view under where it began.
+func touchesMoved(self objc.ID, cmd objc.SEL, touches, event objc.ID) {
+	v := views[self]
+	if v == nil || !v.pressable() {
+		apple.Super(self, cmd, touches, event)
+		return
+	}
+	if !v.pressing.Load() || v.pressMoved.Load() {
+		return
+	}
+	p := objc.Send[apple.CGPoint](touches.Send(selAnyObject), selLocationInView, objc.ID(0))
+	if math.Hypot(p.X-v.pressFrom.X, p.Y-v.pressFrom.Y) > longPressSlop {
+		v.pressMoved.Store(true)
+	}
 }
 
 func touchesCancelled(self objc.ID, cmd objc.SEL, touches, event objc.ID) {

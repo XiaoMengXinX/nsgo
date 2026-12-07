@@ -548,6 +548,7 @@ func (t *testSurface) pressDevice(w objc.ID, at driver.Point, hold time.Duration
 			count := t.clicks.Press(at, v, time.Now(), 500*time.Millisecond)
 			v.pressing.Store(true)
 			v.longFired.Store(false)
+			v.pressMoved.Store(false)
 			v.pressAt = &driver.Event{
 				Point:     driver.Point{X: driver.Points(local.X), Y: driver.Points(local.Y)},
 				Page:      driver.Point{X: driver.Points(page.X), Y: driver.Points(page.Y)},
