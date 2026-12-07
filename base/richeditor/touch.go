@@ -68,6 +68,8 @@ type touchState struct {
 	hasSweep  bool
 	sweepFrom int
 	sweepTo   int
+	// dragged says the touch now ending dragged a handle: the platform may report it as a tap of the content where it went down.
+	dragged bool
 	// pressPage is where on the page the long press that armed the sweep is held.
 	pressPage  core.Point
 	hasLastTap bool
@@ -210,6 +212,10 @@ func (v *rv) forgetTap() {
 
 // tap handles a tap on a touch screen: single tap places the caret (or reopens the edit menu on the current touch selection / toggles it on the caret), double tap selects a word and triple tap selects the textblock.
 func (v *rv) tap(pt, page core.Point, mods core.Modifiers, clicks int) {
+	if v.touch.dragged {
+		v.touch.dragged = false
+		return
+	}
 	now := v.cx.Now()
 	var n int
 	if v.touch.hasLastTap {
@@ -381,6 +387,7 @@ func (v *rv) sweepArmed(page core.Point) bool {
 }
 
 func (v *rv) touchDown() {
+	v.touch.dragged = false
 	v.touch.hasSweep = false
 	v.touch.sweeping = false
 	v.touch.menuOnLift = false
@@ -537,6 +544,7 @@ func (v *rv) endHandleDrag() {
 		return
 	}
 	v.touch.drag = nil
+	v.touch.dragged = true
 	v.bumpTouch()
 	v.openEditMenu()
 }
