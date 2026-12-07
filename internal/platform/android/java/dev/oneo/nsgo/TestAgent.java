@@ -884,7 +884,7 @@ final class TestAgent {
                 i += s.length();
                 KeyEvent[] events = cp == '\n' ? null : keys.getEvents(s.toCharArray());
                 if (cp == '\n') {
-                    key("enter");
+                    pressKey(KeyEvent.KEYCODE_ENTER, heldKeys.modifiers());
                 } else if (events != null) {
                     for (KeyEvent e : events) a.dispatchKeyEvent(e);
                 } else {
@@ -1007,7 +1007,10 @@ final class TestAgent {
                 default: throw new IllegalArgumentException("unknown modifier " + modifier);
             }
         }
-        int code = keyCode(parts.getString(parts.length() - 1));
+        pressKey(keyCode(parts.getString(parts.length() - 1)), meta);
+    }
+
+    private void pressKey(int code, int meta) {
         long now = SystemClock.uptimeMillis();
         Activity a = activity();
         KeyEvent down = new KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0);
