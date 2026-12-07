@@ -6996,7 +6996,13 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 pressed(n, Protocol.EVENT_PRESS_DOWN, 0);
             } else if (action == MotionEvent.ACTION_MOVE) {
                 int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
-                if (Math.hypot(e.getX() - n.downX, e.getY() - n.downY) > slop) stopLongPress(n);
+                if (Math.hypot(e.getX() - n.downX, e.getY() - n.downY) > slop) {
+                    stopLongPress(n);
+                    // The system waits for its long click while the touch stays over the view, however far it
+                    // moves: a drag a responder holds within it, as a selection handle's, is no long press of
+                    // where it began.
+                    v.cancelLongPress();
+                }
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 if (action == MotionEvent.ACTION_CANCEL) lastPressID = 0;
                 n.touching = false;
