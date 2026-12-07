@@ -24,6 +24,9 @@ func goTags(ctx context.Context, p *project, env []string, extra ...string) ([]s
 	if p.steamBuild(envTarget(env)) {
 		tags = append(tags, steamBuildTag)
 	}
+	if strings.HasPrefix(envTarget(env), "macos_") && p.updates() && len(p.Updates.Mirrors) != 0 {
+		tags = append(tags, "nsgo_update_mirrors")
+	}
 	tags = append(tags, extra...)
 	return uniqueTags(tags), nil
 }

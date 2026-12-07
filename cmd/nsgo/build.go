@@ -2577,6 +2577,15 @@ func writePlist(path string, p *project, t *template.Template, extra string) err
 	if err := p.validatePlistMinimum(t); err != nil {
 		return err
 	}
+	if t == macPlist && p.updates() && len(p.Updates.Mirrors) != 0 {
+		mac := *p
+		info, err := p.sparkleMirrorInfo()
+		if err != nil {
+			return err
+		}
+		mac.Apple.Info = info
+		p = &mac
+	}
 	var out bytes.Buffer
 	if err := t.Execute(&out, p); err != nil {
 		return err

@@ -19,6 +19,8 @@ type Config struct {
 	// Feed is this target's appcast, and Key the public EdDSA key its
 	// downloads are signed with, in base64.
 	Feed, Key string
+	// Mirrors is the ordered, comma-separated list of HTTPS reverse proxy prefixes.
+	Mirrors string
 	// Automatic has the app check on its own: WinSparkle on its schedule,
 	// and nsgo.Run once a day as the app starts elsewhere.
 	Automatic bool

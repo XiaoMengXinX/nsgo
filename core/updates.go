@@ -32,6 +32,7 @@ type UpdateCheck struct {
 	// the public Ed25519 key from the app's update configuration.
 	Download, Signature, SHA256, Key string
 	Size                             int64
+	mirrors                          string
 	// Err says why the updater could not check.
 	Err error
 }
@@ -72,7 +73,7 @@ func DownloadUpdate(ctx context.Context, update UpdateCheck, dir string, progres
 		return "", errors.New("core: update download is unavailable")
 	}
 	d := driver.Update{App: update.App, Current: update.Current, Version: update.Version, URL: update.URL, Notes: update.Notes,
-		Download: update.Download, Signature: update.Signature, SHA256: update.SHA256, Key: update.Key, Size: update.Size}
+		Download: update.Download, Signature: update.Signature, SHA256: update.SHA256, Key: update.Key, Size: update.Size, Mirrors: update.mirrors}
 	path, err := driver.UpdateDownload(ctx, d, dir, func(p driver.UpdateDownloadProgress) {
 		if progress != nil {
 			progress(UpdateDownloadProgress(p))
@@ -201,6 +202,7 @@ func (cx *Scope) CheckForUpdates(r UpdateRequest, done func(UpdateCheck)) {
 			c.Managed, c.Store = UpdaterManaged(u.Managed), u.Store
 			c.App, c.Current, c.Version, c.URL, c.Notes = u.App, u.Current, u.Version, u.URL, u.Notes
 			c.Download, c.Signature, c.SHA256, c.Key, c.Size = u.Download, u.Signature, u.SHA256, u.Key, u.Size
+			c.mirrors = u.Mirrors
 			if u.Err != "" {
 				c.Err = errors.New(u.Err)
 			}

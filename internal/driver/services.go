@@ -20,6 +20,7 @@ type Update struct {
 	Version, URL, Notes              string
 	Download, Signature, SHA256, Key string
 	Size                             int64
+	Mirrors                          string
 	Managed                          UpdateManaged
 	Store                            string
 	Err                              string

@@ -53,6 +53,8 @@ Set `launch_screen.background` to a quoted `"#RRGGBB"` color and/or `launch_scre
 
 ## Build
 
+For HTTPS appcasts on Android, macOS and Linux direct builds, `updates.mirrors` accepts HTTPS reverse-proxy prefixes ending in `/`. The updater tries them in order before the original URL. The package must still pass signature verification.
+
 ```sh
 nsgo build                       # every target nsgo.yaml lists
 nsgo build -target web           # or all, macos, windows, macos_arm64, ios, android_arm64, miniprogram_wechat, minigame_wechat, ...

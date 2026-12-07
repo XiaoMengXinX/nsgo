@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/platform/imageload"
@@ -46,6 +47,38 @@ func Download(ctx context.Context, update driver.Update, dir string, progress fu
 	if name == "" || name == "." || name == string(filepath.Separator) {
 		name = "update-" + strings.ReplaceAll(update.Version, "/", "-")
 	}
+	urls := Sources(update.Download, update.Mirrors)
+	var last error
+	for i, source := range urls {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if i != 0 && progress != nil {
+			progress(driver.UpdateDownloadProgress{Total: update.Size})
+		}
+		var path string
+		if i < len(urls)-1 {
+			attempt, cancel := context.WithCancel(ctx)
+			timer := time.AfterFunc(MirrorIdleTimeout, cancel)
+			path, last = downloadSource(attempt, source, update, dir, name, key, sig, func(p driver.UpdateDownloadProgress) {
+				timer.Reset(MirrorIdleTimeout)
+				if progress != nil {
+					progress(p)
+				}
+			})
+			cancel()
+			timer.Stop()
+		} else {
+			path, last = downloadSource(ctx, source, update, dir, name, key, sig, progress)
+		}
+		if last == nil {
+			return path, nil
+		}
+	}
+	return "", last
+}
+
+func downloadSource(ctx context.Context, source string, update driver.Update, dir, name string, key ed25519.PublicKey, sig []byte, progress func(driver.UpdateDownloadProgress)) (string, error) {
 	part, err := os.CreateTemp(dir, ".nsgo-update-*")
 	if err != nil {
 		return "", fmt.Errorf("updater: create staging file: %w", err)
@@ -66,13 +99,13 @@ func Download(ctx context.Context, update driver.Update, dir string, progress fu
 	headers := imageload.Header{"Cache-Control": {"no-cache"}}
 	var status int
 	if imageload.HTTPToFile != nil {
-		resp, err := imageload.HTTPToFile(ctx, update.Download, headers, partName, report)
+		resp, err := imageload.HTTPToFile(ctx, source, headers, partName, report)
 		if err != nil {
 			return "", fmt.Errorf("updater: download: %w", err)
 		}
 		status = resp.Status
 	} else {
-		resp, err := imageload.HTTP(ctx, update.Download, headers, report)
+		resp, err := imageload.HTTP(ctx, source, headers, report)
 		if err != nil {
 			return "", fmt.Errorf("updater: download: %w", err)
 		}
@@ -146,4 +179,22 @@ func verifyFile(path string, update driver.Update, key ed25519.PublicKey, sig []
 		return errors.New("updater: update signature is invalid")
 	}
 	return nil
+}
+
+// MirrorIdleTimeout is how long a stalled mirror holds a download before the
+// next source gets a turn; a download making progress keeps the overall
+// deadline.
+const MirrorIdleTimeout = 15 * time.Second
+
+// Sources is the order a download of original tries: each comma-separated
+// HTTPS prefix in mirrors followed by original, then original itself.
+func Sources(original, mirrors string) []string {
+	if mirrors == "" || !strings.HasPrefix(original, "https://") {
+		return []string{original}
+	}
+	prefixes := strings.Split(mirrors, ",")
+	for i, prefix := range prefixes {
+		prefixes[i] = prefix + original
+	}
+	return append(prefixes, original)
 }

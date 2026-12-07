@@ -33,6 +33,38 @@ func signedUpdateFixture(t *testing.T, url string, body []byte) driver.Update {
 	}
 }
 
+func TestDownloadRetriesBadSignatureFromMirror(t *testing.T) {
+	body := []byte("signed update")
+	u := signedUpdateFixture(t, "https://example.com/update.apk", body)
+	u.SHA256 = "" // Isolate package-signature rejection.
+	u.Mirrors = "https://one.example/,https://two.example/"
+	was := imageload.HTTPToFile
+	var asked []string
+	imageload.HTTPToFile = func(_ context.Context, address string, _ imageload.Header, dst string, _ imageload.Progress) (*imageload.Response, error) {
+		asked = append(asked, address)
+		data := bytes.Clone(body)
+		if len(asked) == 1 {
+			data[0] ^= 1
+		}
+		return &imageload.Response{Status: 200}, os.WriteFile(dst, data, 0o600)
+	}
+	t.Cleanup(func() { imageload.HTTPToFile = was })
+	dir := t.TempDir()
+	file, err := Download(t.Context(), u, dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 2 || asked[0] != "https://one.example/"+u.Download || asked[1] != "https://two.example/"+u.Download {
+		t.Fatalf("tried %v", asked)
+	}
+	if data, err := os.ReadFile(file); err != nil || !bytes.Equal(data, body) {
+		t.Fatalf("staged data %q, %v", data, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("staging directory contains %v, %v", entries, err)
+	}
+}
+
 func TestDownloadVerifiesAndStagesPackage(t *testing.T) {
 	body := []byte("signed update")
 	u := signedUpdateFixture(t, "https://example.com/hello-2.0.apk", body)

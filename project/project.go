@@ -782,11 +782,12 @@ type ReleaseConfig struct {
 
 // UpdatesConfig is nsgo.yaml's updates section.
 type UpdatesConfig struct {
-	Key                string `yaml:"key"`
-	Feed               string `yaml:"feed"`
-	Automatic          *bool  `yaml:"automatic"`
-	AutomaticDownloads bool   `yaml:"automatic_downloads"`
-	Channel            string `yaml:"channel"`
+	Key                string   `yaml:"key"`
+	Feed               string   `yaml:"feed"`
+	Mirrors            []string `yaml:"mirrors"`
+	Automatic          *bool    `yaml:"automatic"`
+	AutomaticDownloads bool     `yaml:"automatic_downloads"`
+	Channel            string   `yaml:"channel"`
 	// Interval is how long automatic checks leave between them, a Go duration such as 6h of at least MinUpdatesInterval; "" for a day.
 	Interval string `yaml:"interval"`
 }

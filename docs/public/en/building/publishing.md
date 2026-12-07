@@ -52,6 +52,7 @@ updates:
   key: zE0hx2FZwwHy6X7LbEP3GjTTE3KWfCAp5gsaBysC+vg=  # the public key nsgo keygen prints
   # channel: store                    # direct, store, steam or none; direct by default with a key, none without
   # feed: https://example.com/hello/  # where the appcasts and installers are; by default the latest GitHub release
+  # mirrors: [https://proxy.example.com/] # HTTPS URL prefixes tried before the origin, Android, macOS and Linux
   # automatic: false                  # check only when asked; true by default
   # automatic_downloads: true          # Sparkle downloads automatically; false by default, macOS only
   # interval: 6h                      # how long automatic checks leave between them, an hour at least; a day by default
@@ -60,6 +61,8 @@ updates:
 1. Run `nsgo keygen`. Commit the public key as `updates.key`; keep the secret one in `NSGO_UPDATES_KEY` where releases build, such as a CI secret.
 2. Each direct build signs its installers and writes `appcast-<target>.xml`, a [Sparkle](https://sparkle-project.org) feed. Upload them with the installers.
 3. `-release-notes notes.md` adds release notes to the update prompt.
+
+`updates.mirrors` lists HTTPS reverse proxies in priority order for direct Android, macOS and Linux builds. Each entry is a prefix, with its trailing slash, put before the full original URL. Appcasts and same-origin packages try them in order and the original URL last; the updater still verifies the package signature. On macOS Sparkle reads through a loopback relay, so a transfer resumes on the next source only when it supports byte ranges.
 
 | Platform | How it updates |
 | --- | --- |

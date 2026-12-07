@@ -71,23 +71,21 @@ func FindMatching(ctx context.Context, c Config, r driver.UpdateRequest, match f
 	if !c.Checks(false) {
 		return u
 	}
-	body, err := get(ctx, c.Feed)
-	if err == nil {
-		var items []Item
-		if items, err = ParseAppcastItems(body, r, time.Now()); err == nil && len(items) > 0 && Newer(items[0].Build, c.build()) {
-			chosen := items[0]
-			u.Version, u.URL, u.Notes = chosen.Version, chosen.Link, chosen.Notes
-			// Only a package signed with the app's key is installed; an unsigned appcast, which a release built without NSGO_UPDATES_KEY writes, offers the release's page instead.
-			if c.Key != "" && !c.PageOnly {
-				for _, item := range items {
-					if item.Signature == "" || item.Download == "" {
-						continue
-					}
-					if match == nil || match(item) {
-						u.Version, u.URL, u.Notes = item.Version, item.Link, item.Notes
-						u.Download, u.Signature, u.SHA256, u.Key, u.Size = item.Download, item.Signature, item.SHA256, c.Key, item.Size
-						break
-					}
+	_, items, err := fetchAppcast(ctx, c, r)
+	if err == nil && len(items) > 0 && Newer(items[0].Build, c.build()) {
+		chosen := items[0]
+		u.Version, u.URL, u.Notes = chosen.Version, chosen.Link, chosen.Notes
+		// Only a package signed with the app's key is installed; an unsigned appcast, which a release built without NSGO_UPDATES_KEY writes, offers the release's page instead.
+		if c.Key != "" && !c.PageOnly {
+			for _, item := range items {
+				if item.Signature == "" || item.Download == "" {
+					continue
+				}
+				if match == nil || match(item) {
+					u.Version, u.URL, u.Notes = item.Version, item.Link, item.Notes
+					u.Download, u.Signature, u.SHA256, u.Key, u.Size = item.Download, item.Signature, item.SHA256, c.Key, item.Size
+					u.Mirrors = c.packageMirrors(item.Download)
+					break
 				}
 			}
 		}

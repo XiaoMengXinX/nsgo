@@ -116,6 +116,36 @@ func TestFind(t *testing.T) {
 	}
 }
 
+func TestFindWithMirrors(t *testing.T) {
+	c := Config{Version: "1.1", Build: "11", Feed: "https://example.com/appcast.xml",
+		Mirrors: "https://one.example/,https://two.example/,https://three.example/"}
+	var asked []string
+	was := imageload.HTTP
+	imageload.HTTP = func(_ context.Context, address string, _ imageload.Header, _ imageload.Progress) (*imageload.Response, error) {
+		asked = append(asked, address)
+		switch len(asked) {
+		case 1:
+			return &imageload.Response{Status: 503}, nil
+		case 2, 3:
+			return &imageload.Response{Status: 200, Body: []byte("not an appcast")}, nil
+		default:
+			return &imageload.Response{Status: 200, Body: []byte(feed)}, nil
+		}
+	}
+	t.Cleanup(func() { imageload.HTTP = was })
+	got := Find(t.Context(), c, driver.UpdateRequest{})
+	if got.Err != "" || got.Version != "1.2" {
+		t.Fatalf("Find = %+v", got)
+	}
+	want := "https://one.example/" + c.Feed + "|https://two.example/" + c.Feed + "|https://three.example/" + c.Feed + "|" + c.Feed
+	if strings.Join(asked, "|") != want {
+		t.Fatalf("tried %v, want %s", asked, want)
+	}
+	if c.packageMirrors("https://other.example/update.apk") != "" || c.packageMirrors("https://example.com/update.apk") != c.Mirrors {
+		t.Fatal("package mirrors must apply only to the HTTPS feed host")
+	}
+}
+
 func TestFindOffersOnlySignedPackages(t *testing.T) {
 	signed := strings.Replace(feed, `sparkle:version="12"`, `sparkle:version="12" sparkle:edSignature="c2ln" sparkle:sha256="abc"`, 1)
 	serve(t, 200, signed)

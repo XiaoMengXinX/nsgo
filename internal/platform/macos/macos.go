@@ -825,7 +825,9 @@ func Run(app engine.App, opts Options) {
 			})
 		}
 	})
-	startSparkle(opts.Updates)
+	if closeSources := startSparkle(opts.Updates); closeSources != nil {
+		defer closeSources()
+	}
 	if sparkleEnabled && sparkle != 0 {
 		// The default menu was made before Sparkle ran, without Check for Updates….
 		rebuildDefaultMenu(defaultLanguage)

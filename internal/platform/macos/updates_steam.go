@@ -9,7 +9,7 @@ import (
 
 const sparkleEnabled = false
 
-func startSparkle(updates.Config) {}
+func startSparkle(updates.Config) func() { return nil }
 func sparkleStatus() driver.UpdaterState {
 	return driver.UpdaterState{Managed: driver.UpdateManagedChannel}
 }

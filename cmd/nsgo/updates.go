@@ -193,6 +193,18 @@ func (p *project) checkUpdateFeed(target string) error {
 	if p.updates() && feedTarget(target) && p.feedBase() == "" {
 		return errors.New("updates: no feed for the appcasts: set updates.feed, or release.github to the repository whose releases hold them")
 	}
+	if p.updates() && feedTarget(target) && len(p.Updates.Mirrors) != 0 {
+		if !strings.HasPrefix(p.feedBase(), "https://") {
+			return errors.New("updates: mirrors require an HTTPS feed")
+		}
+		for _, prefix := range p.Updates.Mirrors {
+			u, err := url.Parse(prefix)
+			if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
+				strings.ContainsAny(prefix, ",?# \t\r\n'\"") || !strings.HasSuffix(prefix, "/") {
+				return fmt.Errorf("updates: mirror %q must be an HTTPS URL prefix ending in /", prefix)
+			}
+		}
+	}
 	return nil
 }
 
@@ -246,6 +258,9 @@ func (p *project) updateLdflags(env []string) []string {
 	if feed := p.appcastURL(envTarget(env)); feed != "" && p.updates() {
 		flags = append(flags, fmt.Sprintf("-X '%s.updateFeed=%s'", pkgPath, feed),
 			fmt.Sprintf("-X %s.updateKey=%s", pkgPath, updatekey.EncodePublic(p.updatesPublic)))
+		if len(p.Updates.Mirrors) != 0 {
+			flags = append(flags, fmt.Sprintf("-X %s.updateMirrors=%s", pkgPath, strings.Join(p.Updates.Mirrors, ",")))
+		}
 	}
 	if p.updatesAutomatic() {
 		flags = append(flags, fmt.Sprintf("-X %s.updateAutomatic=1", pkgPath))

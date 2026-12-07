@@ -29,13 +29,21 @@ func sparkleChannel() string {
 	return apple.GoString(defaults.Send(sel("stringForKey:"), apple.NSString(channelDefault)))
 }
 
+type sparkleSources struct {
+	feed     string
+	download func(string, int64) string
+	close    func()
+}
+
+var openSparkleSources func(updates.Config) (sparkleSources, error)
+
 // startSparkle starts the platform updater before the engine's first view.
-func startSparkle(c updates.Config) {
+func startSparkle(c updates.Config) func() {
 	sparkleConfig = c
 	sparkleFailure = ""
 	sparkleFound, sparkleNotes = "", ""
 	if !c.Checks(false) {
-		return
+		return nil
 	}
 	main := objc.ID(apple.Class("NSBundle")).Send(sel("mainBundle"))
 	path := apple.GoString(main.Send(sel("privateFrameworksPath"))) + "/Sparkle.framework"
@@ -47,9 +55,9 @@ func startSparkle(c updates.Config) {
 	if controller == 0 {
 		sparkleFailure = "updates: this direct build's Sparkle.framework could not be loaded"
 		log.Printf("nsgo: %s: %s", sparkleFailure, path)
-		return
+		return nil
 	}
-	cls := register("NsgoUpdaterDelegate", apple.Class("NSObject"), []*objc.Protocol{objc.GetProtocol("SPUUpdaterDelegate")}, []objc.MethodDef{
+	methods := []objc.MethodDef{
 		{Cmd: sel("updater:didFindValidUpdate:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID, item objc.ID) {
 			sparkleFound = apple.GoString(item.Send(sel("displayVersionString")))
 			sparkleNotes = updates.NotesText(apple.GoString(item.Send(sel("itemDescription"))))
@@ -65,11 +73,38 @@ func startSparkle(c updates.Config) {
 			}
 			return set.Send(sel("set"))
 		}},
-	})
+	}
+	var sources sparkleSources
+	if openSparkleSources != nil && c.Mirrors != "" {
+		// The universal package sets the final feed in Info.plist after lipo.
+		c.Feed = apple.GoString(main.Send(sel("objectForInfoDictionaryKey:"), apple.NSString("SUFeedURL")))
+		var err error
+		sources, err = openSparkleSources(c)
+		if err != nil {
+			log.Printf("nsgo: updates: %v", err)
+		} else {
+			methods = append(methods,
+				objc.MethodDef{Cmd: sel("feedURLStringForUpdater:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID) objc.ID {
+					return apple.NSString(sources.feed)
+				}},
+				objc.MethodDef{Cmd: sel("updater:willDownloadUpdate:withRequest:"), Fn: func(_ objc.ID, _ objc.SEL, _ objc.ID, item, request objc.ID) {
+					original := apple.GoString(request.Send(sel("URL")).Send(sel("absoluteString")))
+					if local := sources.download(original, int64(objc.Send[uint64](item, sel("contentLength")))); local != "" {
+						request.Send(sel("setURL:"), objc.ID(apple.Class("NSURL")).Send(sel("URLWithString:"), apple.NSString(local)))
+						// The relay may wait for several stalled upstreams before returning bytes.
+						wait := objc.Send[float64](request, sel("timeoutInterval"))
+						request.Send(sel("setTimeoutInterval:"), wait+c.MirrorDownloadWait().Seconds())
+					}
+				}},
+			)
+		}
+	}
+	cls := register("NsgoUpdaterDelegate", apple.Class("NSObject"), []*objc.Protocol{objc.GetProtocol("SPUUpdaterDelegate")}, methods)
 	sparkleDelegate = objc.ID(cls).Send(selAlloc).Send(sel("init"))
 	sparkle = objc.ID(controller).Send(selAlloc).Send(sel("initWithStartingUpdater:updaterDelegate:userDriverDelegate:"), true, sparkleDelegate, objc.ID(0))
 	center := objc.ID(apple.Class("NSNotificationCenter")).Send(sel("defaultCenter"))
 	center.Send(sel("addObserver:selector:name:object:"), sparkleDelegate, sel("updaterSettingsChanged:"), apple.NSString("NSUserDefaultsDidChangeNotification"), objc.ID(0))
+	return sources.close
 }
 
 func sparkleStatus() driver.UpdaterState {
