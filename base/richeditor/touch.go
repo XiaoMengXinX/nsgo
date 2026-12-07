@@ -20,6 +20,10 @@ const (
 	knobRoom = 16.0
 	// knobSize is the knob's default diameter.
 	knobSize = 10.0
+	// stemWidth is the width of the bar a handle draws along the selection's edge.
+	stemWidth = 2.0
+	// handleSlop is how far beyond its box a handle still takes a touch.
+	handleSlop = 8.0
 )
 
 type handleEdge uint8
@@ -642,19 +646,33 @@ func (v *rv) handleView(cx *core.Scope, edge handleEdge) core.Node {
 		Style:         core.Style{Height: core.Pt(knobRoom), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 		Children:      []core.Node{knob},
 	}
+	// The stem runs along the selected text's edge, in the knob's color.
+	stem := core.View{
+		Class:         v.p.Classes.SelectionHandle,
+		PointerEvents: core.PointerEventsNone,
+		StyleFunc: func() core.Style {
+			return v.looks.Get().SelectionHandle.Merge(core.Style{Width: core.Pt(stemWidth), Height: core.Pct(100), CornerRadius: stemWidth / 2})
+		},
+	}
 	line := core.View{
 		PointerEvents: core.PointerEventsNone,
 		StyleFunc: func() core.Style {
 			h := max(at.Get().r.Height-knobRoom, 0)
-			return core.Style{Height: core.Pt(core.Points(h))}
+			return core.Style{Height: core.Pt(core.Points(h)), AlignItems: core.AlignCenter}
 		},
+		Children: []core.Node{stem},
 	}
 	kids := []core.Node{line, slot}
+	slop := core.Edges{Right: handleSlop, Bottom: handleSlop}
 	if edge == edgeStart {
 		kids = []core.Node{slot, line}
+		slop = core.Edges{Top: handleSlop, Left: handleSlop}
 	}
 	return core.View{
 		TestID: id,
+		// A finger finds a handle a little past its knob, away from the
+		// other handle, which a short selection brings close.
+		HitSlop: slop,
 		StyleFunc: func() core.Style {
 			s := at.Get()
 			st := core.Style{
