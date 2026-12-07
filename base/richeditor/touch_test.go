@@ -507,3 +507,33 @@ func TestTouchTapInsideEditorKeepsFocusWithoutBlur(t *testing.T) {
 		t.Fatalf("edit menu items = %v, want Paste", got)
 	}
 }
+
+func TestTouchLongPressKeepsItsWordWhileTheContentMovesUnderIt(t *testing.T) {
+	s := session(t, "alpha\n\nbravo\n\ncharlie\n\ndelta\n\necho\n\nfoxtrot\n")
+	var page core.Ref
+	editor := view(s)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		// The page around the editor scrolls, as when a keyboard the press brings up moves it.
+		return core.Scroll{Ref: &page, Style: core.Style{Height: core.Pt(320)}, Children: []core.Node{
+			editor(cx), core.View{Style: core.Style{Height: core.Pt(400)}}}}
+	}, phone(core.OSAndroid))
+	app.Settle()
+
+	at := contentPoint(t, app, s, 9)
+	finger := app.Touch("id:rich-editor-content", at)
+	finger.Hold(500 * time.Millisecond)
+	if got := selected(s); got != "bravo" {
+		t.Fatalf("hold selected %q, want bravo", got)
+	}
+	page.ScrollTo(core.Point{Y: 60}, false)
+	app.Settle()
+	// The finger stays where it pressed: its small moves sweep nothing.
+	finger.Move(core.Point{X: at.X + 2, Y: at.Y + 1})
+	if got := selected(s); got != "bravo" {
+		t.Fatalf("content moving under a still finger selected %q, want bravo", got)
+	}
+	finger.Lift()
+	if got := selected(s); got != "bravo" {
+		t.Fatalf("lift selected %q, want bravo", got)
+	}
+}
