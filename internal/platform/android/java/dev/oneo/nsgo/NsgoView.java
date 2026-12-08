@@ -7649,11 +7649,41 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             int decision = decide(pan, panX, panY);
             if (decision < 0) {
                 panState = -1;
-            } else if (decision > 0) {
+            } else if (decision > 0 && !innerScrolls(pan.view, panX, panY)) {
                 panState = 1;
                 claim(pan);
                 panEvent(Protocol.GESTURE_BEGAN);
             }
+        }
+
+        /**
+         * Whether a scroll view inside root, under where the touch went down,
+         * can still scroll its content the way a drag of (dx, dy) points
+         * moves it, along the drag's main axis. Such a drag is the scroll
+         * view's: the pan stays undecided while the scroll view sees the move
+         * and takes the touch past its own slop, and decides again once the
+         * scroll view has reached its edge.
+         */
+        private boolean innerScrolls(View root, float dx, float dy) {
+            if (!(root instanceof ViewGroup)) return false;
+            int[] at = new int[2], from = new int[2];
+            getLocationInWindow(at);
+            root.getLocationInWindow(from);
+            boolean horizontal = Math.abs(dx) >= Math.abs(dy);
+            int direction = (int) -Math.signum(horizontal ? dx : dy);
+            return scrollsUnder((ViewGroup) root, downX + at[0] - from[0], downY + at[1] - from[1], horizontal, direction);
+        }
+
+        private boolean scrollsUnder(ViewGroup group, float x, float y, boolean horizontal, int direction) {
+            for (int i = group.getChildCount() - 1; i >= 0; i--) {
+                View child = group.getChildAt(i);
+                if (child.getVisibility() != View.VISIBLE) continue;
+                float cx = x + group.getScrollX() - child.getX(), cy = y + group.getScrollY() - child.getY();
+                if (cx < 0 || cy < 0 || cx >= child.getWidth() || cy >= child.getHeight()) continue;
+                if (horizontal ? child.canScrollHorizontally(direction) : child.canScrollVertically(direction)) return true;
+                if (child instanceof ViewGroup && scrollsUnder((ViewGroup) child, cx, cy, horizontal, direction)) return true;
+            }
+            return false;
         }
 
         private void panEvent(int phase) {

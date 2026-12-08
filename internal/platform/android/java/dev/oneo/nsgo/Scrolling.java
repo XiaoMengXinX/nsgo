@@ -804,6 +804,11 @@ final class Scrolling {
         }
 
         @Override
+        public boolean canScrollVertically(int direction) {
+            return !d.config.noScroll && super.canScrollVertically(direction);
+        }
+
+        @Override
         public boolean onInterceptTouchEvent(MotionEvent e) {
             if (d.config.noScroll) return false;
             boolean pull = d.intercept(e);
@@ -897,6 +902,11 @@ final class Scrolling {
             // A child may consume UP, bypassing onTouchEvent. after() clears touching, so the view-owned path can safely have called it already.
             if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) d.after(e);
             return handled;
+        }
+
+        @Override
+        public boolean canScrollHorizontally(int direction) {
+            return !d.config.noScroll && super.canScrollHorizontally(direction);
         }
 
         @Override
