@@ -208,6 +208,14 @@ type CaretEvent struct {
 	PageBounds Bounds
 }
 
+// CaretDrag is a keyboard's caret control moving the caret of an input:
+// Phase as it begins, moves and ends, and Offset, in the input's points,
+// from where it began.
+type CaretDrag struct {
+	Phase  GesturePhase
+	Offset Point
+}
+
 // inputScrollContent returns the scrollable content size of multiline input n relative to its frame: frame.Size plus any vertical text overflow beyond its content box. Empty text never overflows.
 func (t *Tree) inputScrollContent(n *node) Size {
 	in := n.input

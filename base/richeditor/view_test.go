@@ -489,6 +489,55 @@ func TestViewLongContinuousInputKeepsSinkAlive(t *testing.T) {
 	}
 }
 
+func TestViewSinkKeepsInlineNodes(t *testing.T) {
+	s := session(t, "hi")
+	tr := s.State().Tr().InsertText(" ", 3, 3)
+	tr.Insert(4, s.State().Schema.Nodes["mention"].Create(richeditor.Attrs{"id": "u1", "label": "Alice"}, nil, nil))
+	tr.SetSelection(richeditor.SelectionAtEnd(tr.Doc))
+	s.Dispatch(tr)
+	app := nsgotest.Start(t, view(s, func(v *richeditor.View) { v.AutoFocus = true }),
+		nsgotest.Environment(core.Environment{OS: core.OSIOS}))
+	app.Settle()
+
+	// The sink stands a character a single-line UITextField keeps for the
+	// mention, and typing after it keeps the mention.
+	if got := app.Find("role:textbox"); got.Text != "hi \u2063" || got.Selection != (core.TextRange{Start: 4, End: 4}) {
+		t.Fatalf("sink %q selecting %v", got.Text, got.Selection)
+	}
+	app.Type("role:textbox", "!")
+	p := s.State().Doc.Child(0)
+	if p.ChildCount() != 3 || p.Child(1).Type.Name != "mention" || p.Child(2).Text != "!" {
+		t.Fatalf("typed after the mention into %s", p)
+	}
+}
+
+func TestViewMovesTheCaretWithTheKeyboardsCaretControl(t *testing.T) {
+	s := session(t, "first\n\nsecond\n")
+	app := nsgotest.Start(t, view(s, func(v *richeditor.View) { v.AutoFocus = true }),
+		nsgotest.Environment(core.Environment{OS: core.OSIOS}))
+	app.Post(func() { s.Dispatch(s.State().Tr().SetSelection(richeditor.SelectionAtEnd(s.State().Doc))) })
+	app.Settle()
+
+	// The drag moves the caret through the editor's lines, from where it
+	// was: up to the paragraph above, then to that line's start.
+	first := app.Find("id:rich-editor-content >> text:first").Frame
+	second := app.Find("id:rich-editor-content >> text:second").Frame
+	up := first.Origin.Y - second.Origin.Y
+	app.DragCaret("role:textbox", core.Point{Y: up / 2}, core.Point{Y: up})
+	app.Settle()
+	if got := s.State().Selection.Head(); got < 1 || got > 6 {
+		t.Fatalf("caret at %d after dragging a line up, want in the first paragraph", got)
+	}
+	app.DragCaret("role:textbox", core.Point{X: -second.Size.Width - 20, Y: up})
+	app.Settle()
+	if got := s.State().Selection.Head(); got != 1 {
+		t.Fatalf("caret at %d after dragging to the line's start, want 1", got)
+	}
+	if got := app.Find("role:textbox"); got.Selection != (core.TextRange{}) {
+		t.Fatalf("sink selecting %v, want the caret at its start", got.Selection)
+	}
+}
+
 func TestViewKeepsSinkThroughChangesThatLeaveItsText(t *testing.T) {
 	s := session(t, "intro\n\n")
 	var app *nsgotest.App
@@ -566,13 +615,13 @@ func TestViewFollowsTheInputMethodsCaret(t *testing.T) {
 		nsgotest.Environment(core.Environment{OS: core.OSIOS}))
 	app.Post(func() { s.Dispatch(s.State().Tr().SetSelection(richeditor.SelectionAtEnd(s.State().Doc))) })
 	app.Settle()
-	if got := app.Find("role:textbox"); got.Text != "second" || got.Selection != (core.TextRange{Start: 6, End: 6}) {
-		t.Fatalf("sink %q selecting %v, want the paragraph with the caret at its end", got.Text, got.Selection)
+	if got := app.Find("role:textbox"); got.Text != "first\u2029second" || got.Selection != (core.TextRange{Start: 12, End: 12}) {
+		t.Fatalf("sink %q selecting %v, want the paragraphs with the caret at the end", got.Text, got.Selection)
 	}
 
 	// A keyboard's cursor swipe moves the caret in the sink, and the
 	// editor's with it; typing goes in there.
-	app.Select("role:textbox", 3, 3)
+	app.Select("role:textbox", 9, 9)
 	app.Settle()
 	if got := s.State().Selection.Head(); got != 11 {
 		t.Fatalf("caret at %d after the input method moved it, want 11", got)
@@ -586,9 +635,18 @@ func TestViewFollowsTheInputMethodsCaret(t *testing.T) {
 		t.Fatalf("deleted into %q", got)
 	}
 
-	// A Backspace at the paragraph's start joins it to the one before.
-	app.Select("role:textbox", 0, 0)
+	// The swipe goes on from one paragraph to the next, and a Backspace
+	// at the paragraph's start joins it to the one before.
+	app.Select("role:textbox", 5, 5)
 	app.Settle()
+	if got := s.State().Selection.Head(); got != 6 {
+		t.Fatalf("caret at %d after the input method moved it to the first line's end, want 6", got)
+	}
+	app.Select("role:textbox", 6, 6)
+	app.Settle()
+	if got := s.State().Selection.Head(); got != 8 {
+		t.Fatalf("caret at %d after the input method moved it to the next line, want 8", got)
+	}
 	app.KeyPress("role:textbox", "Backspace")
 	app.Settle()
 	if got := s.Text(); got != "firstsecond" {

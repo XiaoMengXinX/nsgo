@@ -12,6 +12,7 @@ import (
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/platform/apple"
 	"github.com/nsgo-dev/nsgo/internal/platform/ios"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -405,5 +406,47 @@ func TestInputTextCommandKeyCommands(t *testing.T) {
 	}
 	if plainFound {
 		t.Fatal("plain input without OnTextCommand should not expose Emacs UIKeyCommands")
+	}
+}
+
+// TestInputReportsTheCaretDrag checks that an input with OnCaretDrag hears UIKit's floating cursor, a held space bar's, as offsets from where it began, and that a single-line field keeps the paragraph separators and invisible separators of the value the app sets, which a rich editor's sink stands for its textblocks' ends and inline nodes.
+func TestInputReportsTheCaretDrag(t *testing.T) {
+	const wait = 5 * time.Second
+	var mu sync.Mutex
+	var got []core.CaretDrag
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return core.View{Style: core.Style{FlexGrow: 1}, Children: []core.Node{
+			core.Input{TestID: "sink", DefaultValue: "one\u2029two\u2063", Style: core.Style{Width: core.Pt(200), Height: core.Pt(40)},
+				OnCaretDrag: func(d core.CaretDrag) {
+					mu.Lock()
+					got = append(got, d)
+					mu.Unlock()
+				}},
+		}}
+	})
+	app.WaitFor("id:sink", wait)
+	if text, ok := ios.InputTextForTest("sink"); !ok || text != "one\u2029two\u2063" {
+		t.Fatalf("field holds %q (mounted %v), want the value as set", text, ok)
+	}
+	ios.FloatingCursorForTest("sink", apple.CGPoint{X: 10, Y: 10}, apple.CGPoint{X: 30, Y: 5})
+	want := []core.CaretDrag{
+		{Phase: core.GestureBegan},
+		{Phase: core.GestureChanged, Offset: core.Point{X: 20, Y: -5}},
+		{Phase: core.GestureEnded, Offset: core.Point{X: 20, Y: -5}},
+	}
+	app.WaitUntil(wait, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(got) == len(want)
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != len(want) {
+		t.Fatalf("heard %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("heard %v, want %v", got, want)
+		}
 	}
 }

@@ -278,6 +278,7 @@ var eventKindNames = map[EventKind]string{
 	EventAgeRange:              "EventAgeRange",
 	EventFullScreenError:       "EventFullScreenError",
 	EventOrientationError:      "EventOrientationError",
+	EventCaretDrag:             "EventCaretDrag",
 }
 
 // String returns the kind's name, as a log or an event prints it.

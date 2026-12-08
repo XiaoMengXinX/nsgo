@@ -426,7 +426,7 @@ func (t *Tree) setInput(n *node, v Input) {
 	}
 	in.noScale, in.maxScale = v.NoFontScaling, v.MaxFontSizeMultiplier
 	in.selection, in.keyPress, in.composition = v.OnSelectionChange, v.OnKeyPress, v.OnCompositionChange
-	in.contentSize, in.caret, in.paste, in.editAction, in.textCommand = v.OnContentSizeChange, v.OnCaretMove, v.OnPaste, v.OnEditAction, v.OnTextCommand
+	in.contentSize, in.caret, in.paste, in.editAction, in.textCommand, in.caretDrag = v.OnContentSizeChange, v.OnCaretMove, v.OnPaste, v.OnEditAction, v.OnTextCommand, v.OnCaretDrag
 	if in.suggest != nil {
 		if in.selection == nil {
 			in.selection = func(TextRange) {}
@@ -456,7 +456,7 @@ func (t *Tree) setInput(n *node, v Input) {
 		SubmitBehavior: v.SubmitBehavior, ReturnKey: v.ReturnKeyType, AutoCapitalize: v.AutoCapitalize,
 		NoAutoCorrect: v.NoAutoCorrect, AutoComplete: v.AutoComplete, KeyboardAppearance: v.IOS.KeyboardAppearance,
 		HideCaret: v.HideCaret, HideIndicator: hideIndicator, PasteBehavior: v.PasteBehavior, Disabled: read(v.Disabled),
-		ReportTextCommands: v.OnTextCommand != nil}
+		ReportTextCommands: v.OnTextCommand != nil, ReportCaretDrag: v.OnCaretDrag != nil}
 	t.refreshBar(n)
 	in.valueFn = nil
 	if v.Value != nil {

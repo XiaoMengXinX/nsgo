@@ -229,16 +229,21 @@ type rv struct {
 	focused         *core.Signal[bool]
 	composing, sink *core.Signal[string]
 	typed           string
-	// The sink holds, while held, the text of the textblock with the caret,
-	// whose content starts at doc position sinkBase, and selects sinkSel
-	// in it, so input methods see and move the caret in its text. edits
-	// counts the sink's flushes; dirty notes a change made by one.
-	held                 bool
-	sinkBase             int
-	sinkAtoms            wordAtoms
-	sinkSel              core.TextRange
-	edits                int
-	flushing, dirty      bool
+	// The sink holds, while held, sinkText: the text of sinkDoc's
+	// textblocks, a line each, which sinkBlocks place. It selects sinkSel
+	// there, so input methods see and move the caret through the text.
+	// edits counts the sink's flushes; dirty notes a change made by one.
+	held            bool
+	sinkDoc         *Node
+	sinkText        string
+	sinkBlocks      []sinkBlock
+	sinkSel         core.TextRange
+	edits           int
+	flushing, dirty bool
+	// dragging is a keyboard's caret control moving the caret, from
+	// dragX, dragY.
+	dragging             bool
+	dragX, dragY         float64
 	compID               int
 	content, vs, sinkRef *core.Ref
 	viewport             *core.Signal[core.Size]

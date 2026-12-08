@@ -960,6 +960,30 @@ func (a *App) TextCommand(selector, command string) {
 	a.done()
 }
 
+// DragCaret drags the caret of the input selector names with a keyboard's
+// caret control, as iOS's trackpad on a held space bar does: it begins,
+// moves through each offset from where it began, in points, and ends,
+// matching Input.OnCaretDrag when no input method composition is active.
+func (a *App) DragCaret(selector string, offsets ...core.Point) {
+	a.t.Helper()
+	a.step("dragCaret(%s, %v)", selector, offsets)
+	v := a.Find(selector)
+	if v.Kind != KindInput {
+		a.t.Fatalf("nsgotest: %s: %s is not a text input", a.stepName, selector)
+	}
+	if !v.Input.ReportCaretDrag || v.Composing != "" {
+		a.done()
+		return
+	}
+	at := core.Point{}
+	a.dispatch(driver.Event{Kind: driver.EventCaretDrag, ID: v.ID, Phase: driver.GestureBegan})
+	for _, at = range offsets {
+		a.dispatch(driver.Event{Kind: driver.EventCaretDrag, ID: v.ID, Phase: driver.GestureChanged, Point: at})
+	}
+	a.dispatch(driver.Event{Kind: driver.EventCaretDrag, ID: v.ID, Phase: driver.GestureEnded, Point: at})
+	a.done()
+}
+
 // macTextCommands maps the standard Cocoa Emacs key chords to the
 // NSResponder selectors AppKit's StandardKeyBinding.dict dispatches on macOS,
 // which iOS reports the same from a hardware keyboard.

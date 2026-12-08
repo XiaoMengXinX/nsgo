@@ -275,3 +275,33 @@ func InputInkRightForTest(testID string) (ink, content float64, ok bool) {
 	})
 	return ink, content, ok
 }
+
+// InputTextForTest is the text of input testID's UIKit field; ok is false while the input has not mounted.
+func InputTextForTest(testID string) (text string, ok bool) {
+	onMainSync(func() {
+		for _, v := range runner.views {
+			if v != nil && v.input != nil && v.props.TestID == testID {
+				text, ok = v.input.text(), true
+				return
+			}
+		}
+	})
+	return text, ok
+}
+
+// FloatingCursorForTest sends input testID's UIKit field the floating cursor of a held space bar: it begins at from, moves to each of to, and ends.
+func FloatingCursorForTest(testID string, from apple.CGPoint, to ...apple.CGPoint) {
+	onMainSync(func() {
+		for _, v := range runner.views {
+			if v != nil && v.input != nil && v.props.TestID == testID {
+				field := v.input.field
+				field.Send(sel("beginFloatingCursorAtPoint:"), from)
+				for _, p := range to {
+					field.Send(sel("updateFloatingCursorAtPoint:"), p)
+				}
+				field.Send(sel("endFloatingCursor"))
+				return
+			}
+		}
+	})
+}

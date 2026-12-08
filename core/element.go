@@ -512,6 +512,13 @@ type Input struct {
 	OnEditAction func(EditAction)
 	// OnTextCommand, set, takes the editing commands the platform's key bindings give the input, so the field no longer runs them on its own text: an editor that draws its own text, behind a hidden sink, runs them on its document instead. macOS and iOS report them, named by Cocoa's NSResponder selectors ("moveToBeginningOfParagraph:", "deleteToEndOfParagraph:", "yank:"): macOS from Control and Emacs keys and ~/Library/KeyBindings alike, iOS from a hardware keyboard's standard Control and Emacs keys; neither while an input method composes.
 	OnTextCommand func(command string)
+	// OnCaretDrag, set, takes a keyboard's caret control, as iOS's
+	// trackpad on a held space bar, so the field no longer moves its own
+	// selection: an editor that draws its own text, behind a hidden sink,
+	// moves its caret through its own lines instead. It hears the drag
+	// begin, move and end, with its offset from where it began; iOS
+	// reports it, never while an input method composes.
+	OnCaretDrag   func(CaretDrag)
 	PasteBehavior PasteBehavior
 	// OnScroll receives a multiline field's scroll offset as its text scrolls.
 	OnScroll  func(ScrollEvent)

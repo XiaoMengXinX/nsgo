@@ -143,6 +143,7 @@ const (
 	EventPaste                 = driver.EventPaste
 	EventEditAction            = driver.EventEditAction
 	EventSelectionAction       = driver.EventSelectionAction
+	EventCaretDrag             = driver.EventCaretDrag
 )
 
 const (

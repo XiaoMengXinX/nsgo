@@ -1,6 +1,8 @@
 package richeditor
 
 import (
+	"sort"
+	"strings"
 	"time"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -47,6 +49,7 @@ func (v *rv) sinkView() core.Node {
 			}
 		},
 		OnSelectionChange: v.sinkMoved,
+		OnCaretDrag:       v.caretDragged,
 		OnCompositionChange: func(c core.Composition) {
 			if c.Composing {
 				v.setComposing(c.Text)
@@ -97,11 +100,14 @@ func (v *rv) pasted(p core.PasteEvent) {
 }
 
 func (v *rv) setComposing(text string) {
-	if v.composing.GetUntracked() == "" && text != "" {
+	starts := v.composing.GetUntracked() == "" && text != ""
+	// Composing first: the sink keeps what the input method composes in
+	// through the block a gap cursor opens.
+	v.composing.Set(text)
+	if starts {
 		v.compID++
 		v.s.OpenGap()
 	}
-	v.composing.Set(text)
 	if b := v.textblockAt(v.s.State().Selection.From()); b != nil {
 		v.buildText(b)
 	}
@@ -145,7 +151,10 @@ func (v *rv) flushSink(composed bool) {
 	removed, added := held[start:len(held)-end], text[start:len(text)-end]
 	st := v.s.State()
 	sel := st.Selection
-	from, to := v.sinkPos(held[:start]), v.sinkPos(held[:len(held)-end])
+	from, to := 0, 0
+	if v.held {
+		from, to = v.sinkPos(utf16Len(held[:start])), v.sinkPos(utf16Len(held[:len(held)-end]))
+	}
 	switch {
 	case !v.held:
 		for range utf8.RuneCountInString(removed) {
@@ -178,10 +187,54 @@ func (v *rv) flushSink(composed bool) {
 	}
 }
 
-// sinkPos is the document position at the end of prefix, the start of the
-// sink's text.
-func (v *rv) sinkPos(prefix string) int {
-	return v.sinkBase + v.sinkAtoms.docOffset(utf16Len(prefix))
+// sinkBlock places a textblock in the sink's text: the UTF-16 offset of
+// its text there, and the document position of its content.
+type sinkBlock struct {
+	at, pos int
+	atoms   wordAtoms
+}
+
+// The sink's text ends each textblock's with sinkBreak and stands sinkAtom
+// for an inline node: a single-line UITextField makes line breaks spaces
+// and drops U+FFFC.
+const sinkBreak, sinkAtom = "\u2029", "\u2063"
+
+// sinkTextOf is the text of doc's textblocks, a line each.
+func sinkTextOf(doc *Node) (string, []sinkBlock) {
+	var text strings.Builder
+	var blocks []sinkBlock
+	at := 0
+	doc.Descendants(func(n *Node, pos int, _ *Node, _ int) bool {
+		if !n.InlineContent() {
+			return true
+		}
+		if blocks != nil {
+			text.WriteString(sinkBreak)
+			at++
+		}
+		t, atoms := wordText(n)
+		t = strings.ReplaceAll(t, "\ufffc", sinkAtom)
+		blocks = append(blocks, sinkBlock{at: at, pos: pos + 1, atoms: atoms})
+		text.WriteString(t)
+		at += utf16Len(t)
+		return false
+	})
+	return text.String(), blocks
+}
+
+// sinkPos is the document position at UTF-16 offset at of the sink's
+// text; a line's end is its textblock's.
+func (v *rv) sinkPos(at int) int {
+	i := sort.Search(len(v.sinkBlocks), func(i int) bool { return v.sinkBlocks[i].at > at }) - 1
+	b := v.sinkBlocks[i]
+	return b.pos + b.atoms.docOffset(at-b.at)
+}
+
+// sinkAt is the UTF-16 offset in the sink's text of pos, in a textblock.
+func (v *rv) sinkAt(pos int) int {
+	i := sort.Search(len(v.sinkBlocks), func(i int) bool { return v.sinkBlocks[i].pos > pos }) - 1
+	b := v.sinkBlocks[i]
+	return b.at + b.atoms.textOffset(pos-b.pos)
 }
 
 // sinkMoved follows the input method moving the sink's selection, as iOS's
@@ -196,29 +249,32 @@ func (v *rv) sinkMoved(r core.TextRange) {
 		}
 		v.sinkSel = r
 		st := v.s.State()
-		if sel := TextSelectionAt(st.Doc, v.sinkPos(v.typed[:byteAt(v.typed, r.Start)]), v.sinkPos(v.typed[:byteAt(v.typed, r.End)])); !sel.Eq(st.Selection) {
+		if sel := TextSelectionAt(st.Doc, v.sinkPos(r.Start), v.sinkPos(r.End)); !sel.Eq(st.Selection) {
 			v.s.Dispatch(st.Tr().SetSelection(sel))
 		}
 	})
 }
 
 // syncSink gives the sink, while the editor has the focus and no input
-// method composes, the text of the textblock with the caret and the caret
-// in it, keeping its text when the block's is the same. Any other
-// selection leaves it empty, so typing replaces the selection.
+// method composes, the text of the document's textblocks and the caret in
+// it, keeping its text when theirs is the same: input methods move the
+// caret from one line to the next. Any other selection leaves it empty,
+// so typing replaces the selection.
 func (v *rv) syncSink() {
 	if !v.focused.GetUntracked() || v.composing.GetUntracked() != "" {
 		return
 	}
 	st := v.s.State()
 	text, sel := "", core.TextRange{}
-	r := st.Doc.Resolve(st.Selection.Head())
 	_, isText := st.Selection.(*TextSelection)
-	v.held = isText && st.Selection.Empty() && r.Parent().InlineContent()
+	v.held = isText && st.Selection.Empty() && st.Doc.Resolve(st.Selection.Head()).Parent().InlineContent()
 	if v.held {
-		text, v.sinkAtoms = wordText(r.Parent())
-		v.sinkBase = r.Start(r.Depth)
-		at := v.sinkAtoms.textOffset(r.ParentOffset)
+		if st.Doc != v.sinkDoc {
+			v.sinkDoc = st.Doc
+			v.sinkText, v.sinkBlocks = sinkTextOf(st.Doc)
+		}
+		text = v.sinkText
+		at := v.sinkAt(st.Selection.Head())
 		sel = core.TextRange{Start: at, End: at}
 	}
 	if text != v.typed {
@@ -229,6 +285,32 @@ func (v *rv) syncSink() {
 	}
 	v.sinkSel = sel
 	v.sinkRef.SetSelection(sel.Start, sel.End)
+}
+
+// caretDragged moves the caret as a keyboard's caret control drags it,
+// through the editor's own lines: to where the caret was as the drag
+// began, moved by the drag's offset.
+func (v *rv) caretDragged(d core.CaretDrag) {
+	st := v.s.State()
+	switch d.Phase {
+	case core.GestureBegan:
+		r, ok := v.CoordsAtPos(st.Selection.Head())
+		v.dragging, v.dragX, v.dragY = ok, r.X, r.Y+r.Height/2
+	case core.GestureChanged:
+		if !v.dragging {
+			return
+		}
+		pos, ok := v.PosAtCoords(v.dragX+float64(d.Offset.X), v.dragY+float64(d.Offset.Y))
+		if head := st.Selection.Head(); ok && (pos != head || !st.Selection.Empty()) {
+			dir := 1
+			if pos < head {
+				dir = -1
+			}
+			v.s.setHead(pos, false, dir)
+		}
+	default:
+		v.dragging = false
+	}
 }
 
 func (v *rv) clearSink() {

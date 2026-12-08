@@ -347,6 +347,8 @@ const (
 	EventFullScreenError
 	// EventOrientationError reports that an ItemOrientation lock request failed: Index is ScreenErrorFailed, ScreenErrorNotAllowed or ScreenErrorUnsupported, and Text explains the platform reason. It has no EventMask bit.
 	EventOrientationError
+	// EventCaretDrag follows a keyboard's caret control, such as iOS's trackpad on a held space bar, on input ID whose InputConfig.ReportCaretDrag is set: Phase as it begins, moves and ends, and Point its offset from where it began, in points. It has no EventMask bit.
+	EventCaretDrag
 )
 
 // EventFullScreenError and EventOrientationError Index values.

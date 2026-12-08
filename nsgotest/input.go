@@ -51,6 +51,9 @@ type InputConfig struct {
 	// ReportTextCommands reports whether the input intercepts platform
 	// text-editing commands via Input.OnTextCommand.
 	ReportTextCommands bool
+	// ReportCaretDrag reports whether the input takes a keyboard's caret
+	// control via Input.OnCaretDrag.
+	ReportCaretDrag bool
 }
 
 func inputConfig(c driver.InputConfig) InputConfig {
@@ -81,6 +84,7 @@ func inputConfig(c driver.InputConfig) InputConfig {
 		PasteBehavior:      c.PasteBehavior,
 		HideIndicator:      c.HideIndicator,
 		ReportTextCommands: c.ReportTextCommands,
+		ReportCaretDrag:    c.ReportCaretDrag,
 	}
 }
 

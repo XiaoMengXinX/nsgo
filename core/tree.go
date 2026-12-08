@@ -822,6 +822,7 @@ type inputNode struct {
 	paste       func(PasteEvent)
 	editAction  func(EditAction)
 	textCommand func(string)
+	caretDrag   func(CaretDrag)
 	// measured is what a multiline field is measured with: its value, or
 	// its placeholder while empty; sized the value's text, for
 	// OnContentSizeChange.
@@ -2666,13 +2667,13 @@ func (t *Tree) mountInput(cx *Scope, parent *node, v Input) {
 	in := &inputNode{valueFn: v.Value, value: v.DefaultValue, autoFocus: v.AutoFocus, accessory: v.InputAccessoryViewID,
 		selection: v.OnSelectionChange, keyPress: v.OnKeyPress, composition: v.OnCompositionChange,
 		contentSize: v.OnContentSizeChange, caret: v.OnCaretMove, paste: v.OnPaste, editAction: v.OnEditAction, textCommand: v.OnTextCommand,
-		noScale: v.NoFontScaling, maxScale: v.MaxFontSizeMultiplier,
+		caretDrag: v.OnCaretDrag, noScale: v.NoFontScaling, maxScale: v.MaxFontSizeMultiplier,
 		ownBar: v.Bar, hideIndicator: v.HideIndicator, onScroll: v.OnScroll}
 	in.config = driver.InputConfig{Placeholder: v.Placeholder, Masked: v.Masked, Readonly: v.Readonly, KeyboardType: v.KeyboardType,
 		Multiline: v.Multiline, MaxLength: max(v.MaxLength, 0), SubmitBehavior: v.SubmitBehavior, ReturnKey: v.ReturnKeyType,
 		AutoCapitalize: v.AutoCapitalize, NoAutoCorrect: v.NoAutoCorrect, AutoComplete: v.AutoComplete,
 		KeyboardAppearance: v.IOS.KeyboardAppearance, HideCaret: v.HideCaret, HideIndicator: v.Multiline && v.HideIndicator,
-		PasteBehavior: v.PasteBehavior, ReportTextCommands: v.OnTextCommand != nil}
+		PasteBehavior: v.PasteBehavior, ReportTextCommands: v.OnTextCommand != nil, ReportCaretDrag: v.OnCaretDrag != nil}
 	n.ownExtra().input = in
 	in.suggest = v.Suggest
 	if in.suggest != nil {
@@ -3301,6 +3302,13 @@ func (t *Tree) Dispatch(ev driver.Event) {
 			fn := in.textCommand
 			cmd := ev.Text
 			t.within(n.owner, func() { fn(cmd) })
+		}
+	case driver.EventCaretDrag:
+		if in := n.input; in != nil && in.caretDrag != nil {
+			t.activated = n.owner
+			fn := in.caretDrag
+			d := CaretDrag{Phase: ev.Phase, Offset: ev.Point}
+			t.within(n.owner, func() { fn(d) })
 		}
 	case driver.EventPan:
 		if devtools.Available && t.devDrawn != nil {

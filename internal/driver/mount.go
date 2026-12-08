@@ -1211,6 +1211,9 @@ type InputConfig struct {
 	// commands (such as macOS Cocoa doCommandBySelector: actions) via
 	// EventTextCommand rather than applying them to the native field's own buffer.
 	ReportTextCommands bool
+	// ReportCaretDrag asks the backend to report a keyboard's caret
+	// control via EventCaretDrag rather than moving the field's selection.
+	ReportCaretDrag bool
 }
 
 // Equal reports whether a and b describe the same input configuration.
@@ -1227,7 +1230,7 @@ func (a InputConfig) Equal(b InputConfig) bool {
 		a.SelectionColor == b.SelectionColor && a.CaretColor == b.CaretColor &&
 		a.AccentColor == b.AccentColor && a.HideCaret == b.HideCaret &&
 		a.HideIndicator == b.HideIndicator && a.PasteBehavior == b.PasteBehavior &&
-		a.ReportTextCommands == b.ReportTextCommands
+		a.ReportTextCommands == b.ReportTextCommands && a.ReportCaretDrag == b.ReportCaretDrag
 }
 
 // KeyboardType picks a software keyboard.
