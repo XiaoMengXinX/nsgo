@@ -36,6 +36,7 @@ Use `ReadClipboardItems` and `WriteClipboardItems` to save and restore native cl
 - Set `tabBarBackground`, `tabBarIdle`, `tabBarSelected` and `tabBarIndicator` as Android `mobile.TabBar` palette roles. A custom palette uses `Accent` for selected content by default.
 - Set `mobile.TabBarItem.Badge` to a `mobile.TabBadge` with `Text` or `Dot`. Update it through `ItemsFunc`, or give `ui.ShellTab.Badge` a getter. Assert a native item with `nsgotest.View.TabBadge(index)`.
 
+- To customize the text a rich editor copies or cuts, set `ClipboardTextSerializer` on its plugin. [Rich text editing](https://nsgo.dev/docs/text.md#rich-text-editing).
 - For a marker band behind wrapped text, give a `core.Span` a `Background` and `BackgroundInsetTop`, such as `core.Pct(62)` ([text](https://nsgo.dev/docs/text.md#runs-and-links)).
 - Set `core.SaveOptions.Start` to an existing absolute folder to start the system save dialog there on macOS, Windows, Linux and iOS. [Files](https://nsgo.dev/docs/files.md#photos-and-files).
 - Set `core.SaveOptions.Accept` to check the destination before a desktop or Android save writes it. A refusal leaves the destination untouched. macOS, Windows and Linux's in-process GTK chooser let the user choose another path and report the refusal to the completion callback if they cancel. Android and the Linux desktop portal report the refusal immediately. [Files](https://nsgo.dev/docs/files.md#photos-and-files).

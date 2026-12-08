@@ -146,7 +146,7 @@ func writePlain(b *strings.Builder, f *Fragment, sep string) {
 	}
 }
 
-// SliceToText is what a slice copies as.
+// SliceToText returns the default plain text for a copied slice.
 func SliceToText(s *Slice) string {
 	return PlainText(&Node{Content: s.Content, Type: &NodeType{}})
 }

@@ -413,7 +413,14 @@ func looksLikeMarkdown(text string) bool { return markdownHint.MatchString(text)
 // Copy is the selection as text and HTML, as it goes to the clipboard.
 func (v *Session) Copy() (text, html string) {
 	slice := v.state.Selection.Content()
-	return SliceToText(slice), WriteHTML(&Node{Type: v.state.Schema.TopNode, Content: slice.Content})
+	serialize := SliceToText
+	for _, plugin := range v.state.Plugins {
+		if plugin.ClipboardTextSerializer != nil {
+			serialize = plugin.ClipboardTextSerializer
+			break
+		}
+	}
+	return serialize(slice), WriteHTML(&Node{Type: v.state.Schema.TopNode, Content: slice.Content})
 }
 
 // Cut copies and deletes the selection.

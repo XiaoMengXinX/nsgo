@@ -206,6 +206,9 @@ type Plugin struct {
 	// text it comes from.
 	TransformPasted     func(v *Session, slice *Slice) *Slice
 	TransformPastedText func(v *Session, text string) string
+	// ClipboardTextSerializer returns the plain text for Copy and Cut.
+	// The first serializer in plugin order is used. The default is SliceToText.
+	ClipboardTextSerializer func(slice *Slice) string
 	// HandleClick hears a press at pos, Clicks in a row, Mod held or not.
 	HandleClick func(v *Session, pos, clicks int, mod bool) bool
 	// Decorations are what the view draws without changing the document.

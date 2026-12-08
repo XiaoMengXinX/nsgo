@@ -175,6 +175,34 @@ func TestPasteAndCopy(t *testing.T) {
 	}
 }
 
+func TestClipboardTextSerializer(t *testing.T) {
+	config := SessionConfig{HTML: "<p>xa</p><p></p><p>by</p>"}
+	selectLines := func(editor *Session) {
+		state := editor.State()
+		editor.Dispatch(state.Tr().SetSelection(TextSelectionAt(state.Doc, 2, 8)))
+	}
+	stock := kitSession(t, config)
+	selectLines(stock)
+	text, html := stock.Copy()
+	if text != "a\n\n\n\nb" || html != "<p>a</p><p></p><p>b</p>" {
+		t.Fatalf("default copy = %q, %q", text, html)
+	}
+	config.Plugins = []*Plugin{
+		{Key: "lines", ClipboardTextSerializer: func(slice *Slice) string {
+			return slice.Content.TextBetween(0, slice.Content.Size, "\n", "")
+		}},
+		{Key: "other", ClipboardTextSerializer: func(*Slice) string { return "other" }},
+	}
+	editor := kitSession(t, config)
+	selectLines(editor)
+	if text, copiedHTML := editor.Copy(); text != "a\n\nb" || copiedHTML != html {
+		t.Fatalf("custom copy = %q, %q", text, copiedHTML)
+	}
+	if text, cutHTML := editor.Cut(); text != "a\n\nb" || cutHTML != html || editor.Text() != "xy" {
+		t.Fatalf("custom cut = %q, %q; remaining text = %q", text, cutHTML, editor.Text())
+	}
+}
+
 func TestAutolink(t *testing.T) {
 	s := kitSession(t, SessionConfig{})
 	typeAll(s, "see https://x.dev/a. ")

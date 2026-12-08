@@ -29,6 +29,8 @@ A session belongs to the engine goroutine, as the reactive graph does, so it tak
 
 ## Extensions
 
+`Session.Copy` and `Session.Cut` pass the selected `Slice` to the first plugin with a `ClipboardTextSerializer`, falling back to `SliceToText`. The session derives HTML from the same slice with `WriteHTML`.
+
 `Build` resolves a list of `Extension`s as Tiptap does: the schema in priority order, the runtime with the list reversed then by priority, so an app's extension after the kit binds before it, under one keymap merging every extension's bindings. Commands are named (`toggleBold`, `insertTable`) with `Attrs` arguments, or plain `Command`s; `Chain` runs several on the states each leaves as one transaction.
 
 Pasted cells follow prosemirror-tables: over a cell selection they repeat or are cut to fill it, other content filling each cell, and in a cell they land with their top left there, the table growing and the cells crossing the area's edges split (`PastedCells`, `ClipCells`, `InsertCells`). The gap cursor stands between closed blocks whose parent takes a textblock there, as before a table that starts the document; arrows and presses reach it, and typing, or an input method starting to compose (`Session.OpenGap`), fills it with that textblock.

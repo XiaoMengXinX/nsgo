@@ -113,4 +113,6 @@ search.Open()
 
 `ui/richeditor.View` edits rich text with the theme's look; `base/richeditor` has the unstyled form. On phones, a long press selects and the system's edit menu offers Copy, Cut and Paste.
 
+Set `ClipboardTextSerializer` on a `base/richeditor` plugin to choose the plain text for Copy and Cut. For a source editor that stores each line in a paragraph, return `slice.Content.TextBetween(0, slice.Content.Size, "\n", "")` to preserve line breaks and blank lines.
+
 For a custom text control, `Ref.OpenEditMenu` opens the system's edit menu over a focused `core.Input`.
