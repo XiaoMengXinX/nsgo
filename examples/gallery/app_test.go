@@ -2101,18 +2101,18 @@ func TestPickerForms(t *testing.T) {
 func TestRichEditorDemo(t *testing.T) {
 	app := startDesktop(t)
 	open(app, "RichEditor")
-	app.Find("text:Release notes")
+	app.Find("id:rich-editor-content >> text:Release notes")
 	app.Find("role:toolbar Formatting")
-	app.Press("text:Release notes")
+	app.Press("id:rich-editor-content >> text:Release notes")
 	app.Type("role:textbox", " @al")
 	app.Find("role:menuitem >> nth=0")
 	app.Key("enter")
 	if app.Exists("role:menuitem") {
 		t.Fatal("the mention list stays after choosing")
 	}
-	app.Find("text:@Alan Turing")
+	app.Find("id:rich-editor-content >> text:@Alan Turing")
 	app.Press("role:toolbar Formatting >> role:button Undo")
-	if app.Exists("text:@Alan Turing") {
+	if app.Exists("id:rich-editor-content >> text:@Alan Turing") {
 		t.Fatal("undo left the mention")
 	}
 }
@@ -2120,10 +2120,10 @@ func TestRichEditorDemo(t *testing.T) {
 func TestRichEditorDemoDragsBlocks(t *testing.T) {
 	app := startDesktop(t)
 	open(app, "RichEditor")
-	app.Press("text:Release notes")
+	app.Press("id:rich-editor-content >> text:Release notes")
 	app.Settle()
 	below := func() bool {
-		return app.Find("text:Release notes").Frame.Origin.Y > app.Find(`text:"Type Markdown as you go: # and a space makes a heading, - a list, 1. a numbered one, > a quote, and @ mentions someone."`).Frame.Origin.Y
+		return app.Find("id:rich-editor-content >> text:Release notes").Frame.Origin.Y > app.Find(`id:rich-editor-content >> text:"Type Markdown as you go: # and a space makes a heading, - a list, 1. a numbered one, > a quote, and @ mentions someone."`).Frame.Origin.Y
 	}
 	app.Drag("role:button Drag to move the block", core.Point{}, core.Point{Y: 40}, core.Point{Y: 90})
 	app.Settle()
@@ -2140,9 +2140,9 @@ func TestRichEditorDemoDragsBlocks(t *testing.T) {
 func TestRichEditorDemoOnPhones(t *testing.T) {
 	app := startPhone(t)
 	openPhone(app, "RichEditor")
-	app.Find("text:Release notes")
+	app.Find("id:rich-editor-content >> text:Release notes")
 	app.Find("id:rich-editor-content")
-	app.Press("text:Release notes")
+	app.Press("id:rich-editor-content >> text:Release notes")
 	app.Type("role:textbox", "!")
 	if !strings.Contains(strings.Join(app.Texts(), "\n"), "!") {
 		t.Fatal("what was typed does not show")
@@ -2213,14 +2213,14 @@ func TestRichEditorTakesTyping(t *testing.T) {
 		cx.SetTheme(core.DefaultTheme())
 		return uirich.View{Editor: s, Label: "Doc", Style: core.Style{Width: core.Pt(360), Height: core.Pt(400)}}
 	})
-	app.Find("text:Title")
-	if h := app.Find("text:Title").Frame.Size.Height; h < 30 {
+	app.Find("id:rich-editor-content >> text:Title")
+	if h := app.Find("id:rich-editor-content >> text:Title").Frame.Size.Height; h < 30 {
 		t.Fatalf("a heading's line is %v tall", h)
 	}
-	if a, d := app.Find(`text:"a"`).Parent, app.Find(`text:"d"`).Parent; a.Frame.Origin.X == d.Frame.Origin.X {
+	if a, d := app.Find(`id:rich-editor-content >> text:"a"`).Parent, app.Find(`id:rich-editor-content >> text:"d"`).Parent; a.Frame.Origin.X == d.Frame.Origin.X {
 		t.Fatalf("the table's cells stack: %+v %+v", a.Frame, d.Frame)
 	}
-	app.Press("text:Some bold text")
+	app.Press("id:rich-editor-content >> text:Some bold text")
 	app.Settle()
 	if _, ok := s.State().Selection.(*richeditor.TextSelection); !ok || s.State().Selection.FromPos().Parent().TextContent() != "Some bold text" {
 		t.Fatalf("a press landed in %q", s.State().Selection.FromPos().Parent().TextContent())
@@ -2242,15 +2242,15 @@ func TestRichEditorTakesTyping(t *testing.T) {
 	})
 	defer stop()
 	app.Compose("role:textbox", "ni")
-	app.Find("text:Some bold text!ni")
+	app.Find("id:rich-editor-content >> text:Some bold text!ni")
 	if s.Text() != before {
 		t.Fatalf("the document did not wait for the composition: %q", s.Text())
 	}
 	app.Compose("role:textbox", "你")
-	app.Find("text:Some bold text!你")
+	app.Find("id:rich-editor-content >> text:Some bold text!你")
 	app.Commit("role:textbox", "你")
 	app.Settle()
-	if !strings.Contains(s.Text(), "Some bold text!你") || app.Exists("text:Some bold text!你你") {
+	if !strings.Contains(s.Text(), "Some bold text!你") || app.Exists("id:rich-editor-content >> text:Some bold text!你你") {
 		t.Fatalf("the commit left %q", s.Text())
 	}
 	if changes != 1 {
