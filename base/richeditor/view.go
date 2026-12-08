@@ -225,11 +225,20 @@ type rv struct {
 	nextID    int
 	decos     []Decoration
 	// rev counts states; geo the layouts they took.
-	rev, geo             *core.Signal[int]
-	focused              *core.Signal[bool]
-	composing, sink      *core.Signal[string]
-	typed                string
-	flushing             bool
+	rev, geo        *core.Signal[int]
+	focused         *core.Signal[bool]
+	composing, sink *core.Signal[string]
+	typed           string
+	// The sink holds, while held, the text of the textblock with the caret,
+	// whose content starts at doc position sinkBase, and selects sinkSel
+	// in it, so input methods see and move the caret in its text. edits
+	// counts the sink's flushes; dirty notes a change made by one.
+	held                 bool
+	sinkBase             int
+	sinkAtoms            wordAtoms
+	sinkSel              core.TextRange
+	edits                int
+	flushing, dirty      bool
 	compID               int
 	content, vs, sinkRef *core.Ref
 	viewport             *core.Signal[core.Size]
@@ -421,8 +430,10 @@ func (v *rv) sync(st *State) {
 }
 
 func (v *rv) changed(st *State, trs []*Transaction) {
-	if !v.flushing && st.Doc != v.lastDoc && !sinkTyped(st, v.typed) {
-		v.clearSink()
+	if v.flushing {
+		v.dirty = true
+	} else if st.Doc != v.lastDoc || !st.Selection.Eq(v.lastSel) {
+		v.syncSink()
 	}
 	v.cx.Batch(func() {
 		v.sync(st)
@@ -446,18 +457,6 @@ func (v *rv) changed(st *State, trs []*Transaction) {
 		v.p.OnSelectionChange(st.Selection)
 	}
 	v.lastSel, v.lastDoc = st.Selection, st.Doc
-}
-
-// sinkTyped says whether the text before the caret still ends with what the
-// sink typed, so a change elsewhere, or one applied after its typing, as a
-// deferred DispatchTransaction does, keeps the sink.
-func sinkTyped(st *State, typed string) bool {
-	if typed == "" {
-		return true
-	}
-	r := st.Doc.Resolve(st.Selection.Head())
-	parent := r.Parent()
-	return parent.InlineContent() && strings.HasSuffix(parent.TextBetween(0, r.ParentOffset, "", "￼"), typed)
 }
 
 const keepGoal metaKey = "keepGoal"

@@ -105,8 +105,8 @@ func TestViewPressesAndWords(t *testing.T) {
 	s := session(t, "one two three\n\nsecond line\n")
 	app := nsgotest.Start(t, view(s), desktop())
 	app.Settle()
-	app.Press("text:one two three")
-	app.Press("text:one two three")
+	app.Press("id:rich-editor-content >> text:one two three")
+	app.Press("id:rich-editor-content >> text:one two three")
 	if got := selected(s); got == "" || strings.Contains(got, " ") {
 		t.Fatalf("a double press selected %q", got)
 	}
@@ -500,20 +500,23 @@ func TestViewKeepsSinkThroughChangesThatLeaveItsText(t *testing.T) {
 	app.Post(func() { s.Dispatch(s.State().Tr().SetSelection(richeditor.SelectionAtEnd(s.State().Doc))) })
 	app.Settle()
 
-	// Transactions applied after their typing keep the sink.
+	// Transactions applied after their typing keep the sink, which holds
+	// the paragraph with the caret.
 	app.Type("role:textbox", "hello")
 	app.Settle()
 	app.Type("role:textbox", " world")
 	app.Settle()
-	if got := app.Find("role:textbox").Text; got != "hello world" {
-		t.Fatalf("deferred dispatch left sink %q, want %q", got, "hello world")
+	if got := app.Find("role:textbox").Text; got != "introhello world" {
+		t.Fatalf("deferred dispatch left sink %q, want %q", got, "introhello world")
 	}
 
-	// A change away from the caret, such as a collaborator's, keeps it too.
+	// A change before the caret, such as a collaborator's, gives the sink
+	// the paragraph's new text with the caret where it was.
 	app.Post(func() { s.Dispatch(s.State().Tr().InsertText("!", 6, 6)) })
 	app.Settle()
-	if got := app.Find("role:textbox").Text; got != "hello world" {
-		t.Fatalf("change before the typed text left sink %q, want %q", got, "hello world")
+	sink := app.Find("role:textbox")
+	if sink.Text != "intro!hello world" || sink.Selection != (core.TextRange{Start: 17, End: 17}) {
+		t.Fatalf("sink %q selecting %v after a change before the caret", sink.Text, sink.Selection)
 	}
 	if got := s.Text(); !strings.HasSuffix(got, "hello world") || !strings.HasPrefix(got, "intro!") {
 		t.Fatalf("doc text = %q", got)
@@ -554,5 +557,44 @@ func TestViewFocusesConfinedEditorOnPress(t *testing.T) {
 	app.Type("role:textbox", "a")
 	if got := s.State().Selection.FromPos().Parent().TextContent(); got != want {
 		t.Fatalf("typing after first press left %q, want %q", got, want)
+	}
+}
+
+func TestViewFollowsTheInputMethodsCaret(t *testing.T) {
+	s := session(t, "first\n\nsecond\n")
+	app := nsgotest.Start(t, view(s, func(v *richeditor.View) { v.AutoFocus = true }),
+		nsgotest.Environment(core.Environment{OS: core.OSIOS}))
+	app.Post(func() { s.Dispatch(s.State().Tr().SetSelection(richeditor.SelectionAtEnd(s.State().Doc))) })
+	app.Settle()
+	if got := app.Find("role:textbox"); got.Text != "second" || got.Selection != (core.TextRange{Start: 6, End: 6}) {
+		t.Fatalf("sink %q selecting %v, want the paragraph with the caret at its end", got.Text, got.Selection)
+	}
+
+	// A keyboard's cursor swipe moves the caret in the sink, and the
+	// editor's with it; typing goes in there.
+	app.Select("role:textbox", 3, 3)
+	app.Settle()
+	if got := s.State().Selection.Head(); got != 11 {
+		t.Fatalf("caret at %d after the input method moved it, want 11", got)
+	}
+	app.Type("role:textbox", "X")
+	if got := s.Text(); got != "first\n\nsecXond" {
+		t.Fatalf("typed into %q", got)
+	}
+	app.KeyPress("role:textbox", "Backspace")
+	if got := s.Text(); got != "first\n\nsecond" {
+		t.Fatalf("deleted into %q", got)
+	}
+
+	// A Backspace at the paragraph's start joins it to the one before.
+	app.Select("role:textbox", 0, 0)
+	app.Settle()
+	app.KeyPress("role:textbox", "Backspace")
+	app.Settle()
+	if got := s.Text(); got != "firstsecond" {
+		t.Fatalf("a Backspace at the start left %q", got)
+	}
+	if got := app.Find("role:textbox"); got.Text != "firstsecond" || got.Selection != (core.TextRange{Start: 5, End: 5}) {
+		t.Fatalf("sink %q selecting %v after the join", got.Text, got.Selection)
 	}
 }

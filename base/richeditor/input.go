@@ -37,14 +37,16 @@ func (v *rv) sinkView() core.Node {
 		ReadonlyFunc: func() bool { v.rev.Get(); return !v.s.Editable() },
 		OnPaste:      v.pasted, OnEditAction: v.editAction, OnTextCommand: v.textCommand, OnChange: v.sinkChanged,
 		OnSubmit: func(string) {
-			v.clearSink()
 			v.s.HandleKey("Enter")
 		},
+		// A Backspace at the sink's start deletes nothing there: the
+		// document takes it, joining or lifting the block.
 		OnKeyPress: func(key string) {
-			if key == "Backspace" && v.sink.GetUntracked() == "" {
+			if key == "Backspace" && v.composing.GetUntracked() == "" && v.sinkSel == (core.TextRange{}) {
 				v.s.HandleKey("Backspace")
 			}
 		},
+		OnSelectionChange: v.sinkMoved,
 		OnCompositionChange: func(c core.Composition) {
 			if c.Composing {
 				v.setComposing(c.Text)
@@ -55,6 +57,7 @@ func (v *rv) sinkView() core.Node {
 		},
 		OnFocus: func() {
 			v.focused.Set(true)
+			v.syncSink()
 			if v.p.OnFocus != nil {
 				v.p.OnFocus()
 			}
@@ -111,40 +114,126 @@ func (v *rv) sinkChanged(text string) {
 	}
 }
 
-// flushSink turns what the sink holds beyond what it held into typing: the
-// commit of a composition is one transaction, tagged for the history.
+// flushSink turns how the sink's text differs from what it held into
+// typing: the commit of a composition is one transaction, tagged for the
+// history. The change is the span between the texts' common start, which
+// goes no further than the caret was, and their common end.
 // Avoid resetting the sink mid-stream: programmatic replacement on a focused
 // native input (e.g. UIKit inputDelegate textWillChange:/replaceRange:) aborts
 // active iOS/iPadOS voice dictation and drops predictive-text revision context.
-// The sink is cleared at explicit boundaries (Enter, navigation keys, clicks,
-// blur, and document changes that leave its text off the caret).
+// The sink is set again only when the document stops matching it: the caret
+// moving to another textblock, or a change that leaves the block's text
+// other than the sink's.
 func (v *rv) flushSink(composed bool) {
-	v.flushing = true
-	defer func() { v.flushing = false }()
+	v.flushing, v.dirty = true, false
 	text, held := v.sink.GetUntracked(), v.typed
-	common := 0
-	for common < len(held) && common < len(text) && held[common] == text[common] {
-		common++
+	limit := min(len(held), len(text), byteAt(held, v.sinkSel.Start))
+	start := 0
+	for start < limit && held[start] == text[start] {
+		start++
 	}
-	for common > 0 && common < len(held) && !utf8.RuneStart(held[common]) {
-		common--
+	for start > 0 && start < len(held) && !utf8.RuneStart(held[start]) {
+		start--
 	}
-	for range utf8.RuneCountInString(held[common:]) {
-		v.s.HandleKey("Backspace")
+	end := 0
+	for end < min(len(held), len(text))-start && held[len(held)-1-end] == text[len(text)-1-end] {
+		end++
 	}
-	if added := text[common:]; added != "" && v.s.Editable() {
+	for end > 0 && !utf8.RuneStart(held[len(held)-end]) {
+		end--
+	}
+	removed, added := held[start:len(held)-end], text[start:len(text)-end]
+	st := v.s.State()
+	sel := st.Selection
+	from, to := v.sinkPos(held[:start]), v.sinkPos(held[:len(held)-end])
+	switch {
+	case !v.held:
+		for range utf8.RuneCountInString(removed) {
+			v.s.HandleKey("Backspace")
+		}
+	// A Backspace of one character is the keymap's first, which may undo
+	// an input rule.
+	case added == "" && utf8.RuneCountInString(removed) == 1 && sel.Empty() && sel.Head() == to && v.s.HandleKey("Backspace"):
+	default:
+		if sel.From() != from || sel.To() != to {
+			v.s.Dispatch(st.Tr().SetSelection(TextSelectionAt(st.Doc, from, to)))
+		}
+		if added == "" {
+			v.s.Run(DeleteSelection)
+		}
+	}
+	if added != "" && v.s.Editable() {
 		var comp any
 		if composed {
 			comp = v.compID
 		}
 		v.s.TypeText(added, comp)
 	}
-	v.typed = text
+	caret := utf16Len(text[:len(text)-end])
+	v.typed, v.sinkSel = text, core.TextRange{Start: caret, End: caret}
+	v.edits++
+	v.flushing = false
+	if v.dirty {
+		v.syncSink()
+	}
+}
+
+// sinkPos is the document position at the end of prefix, the start of the
+// sink's text.
+func (v *rv) sinkPos(prefix string) int {
+	return v.sinkBase + v.sinkAtoms.docOffset(utf16Len(prefix))
+}
+
+// sinkMoved follows the input method moving the sink's selection, as iOS's
+// space bar trackpad and Android keyboards' cursor swipes do. A move that
+// comes with an edit, which Android reports before the text, is the edit's.
+func (v *rv) sinkMoved(r core.TextRange) {
+	r = core.TextRange{Start: min(r.Start, r.End), End: max(r.Start, r.End)}
+	edits := v.edits
+	v.cx.Post(func() {
+		if !v.held || edits != v.edits || r == v.sinkSel || v.composing.GetUntracked() != "" || r.End > utf16Len(v.typed) {
+			return
+		}
+		v.sinkSel = r
+		st := v.s.State()
+		if sel := TextSelectionAt(st.Doc, v.sinkPos(v.typed[:byteAt(v.typed, r.Start)]), v.sinkPos(v.typed[:byteAt(v.typed, r.End)])); !sel.Eq(st.Selection) {
+			v.s.Dispatch(st.Tr().SetSelection(sel))
+		}
+	})
+}
+
+// syncSink gives the sink, while the editor has the focus and no input
+// method composes, the text of the textblock with the caret and the caret
+// in it, keeping its text when the block's is the same. Any other
+// selection leaves it empty, so typing replaces the selection.
+func (v *rv) syncSink() {
+	if !v.focused.GetUntracked() || v.composing.GetUntracked() != "" {
+		return
+	}
+	st := v.s.State()
+	text, sel := "", core.TextRange{}
+	r := st.Doc.Resolve(st.Selection.Head())
+	_, isText := st.Selection.(*TextSelection)
+	v.held = isText && st.Selection.Empty() && r.Parent().InlineContent()
+	if v.held {
+		text, v.sinkAtoms = wordText(r.Parent())
+		v.sinkBase = r.Start(r.Depth)
+		at := v.sinkAtoms.textOffset(r.ParentOffset)
+		sel = core.TextRange{Start: at, End: at}
+	}
+	if text != v.typed {
+		v.typed = text
+		v.sink.Set(text)
+	} else if sel == v.sinkSel {
+		return
+	}
+	v.sinkSel = sel
+	v.sinkRef.SetSelection(sel.Start, sel.End)
 }
 
 func (v *rv) clearSink() {
-	if v.composing.GetUntracked() == "" && v.sink.GetUntracked() != "" {
-		v.typed = ""
+	if v.composing.GetUntracked() == "" {
+		v.typed, v.held, v.sinkSel = "", false, core.TextRange{}
 		v.sink.Set("")
 	}
 }
@@ -158,7 +247,6 @@ func (v *rv) keys(cx *core.Scope) {
 	apple := core.Untracked(cx, cx.Env().AppleKeys)
 	bind := func(key, name string, def func()) {
 		cx.OnKeyWith(key, core.KeyOptions{When: core.KeyAlways, Repeat: true}, func() {
-			v.clearSink()
 			if !v.s.HandleKey(name) && def != nil {
 				def()
 			}
@@ -441,7 +529,6 @@ func (v *rv) pressDown(pt core.Point, clicks int, mods core.Modifiers) {
 	default:
 		sel = NewTextSelection(r, nil)
 	}
-	v.clearSink()
 	v.s.Dispatch(st.Tr().SetSelection(sel))
 }
 

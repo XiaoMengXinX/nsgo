@@ -310,7 +310,6 @@ func (v *rv) longPress(pt, page core.Point) {
 			sel = NewTextSelection(doc.Resolve(pos), nil)
 		}
 	}
-	v.clearSink()
 	v.closeEditMenu()
 	if !sel.Empty() {
 		v.touch.hasRange, v.touch.from, v.touch.to = true, sel.From(), sel.To()
@@ -620,7 +619,6 @@ func (v *rv) editAction(act core.EditAction) {
 	case core.EditCut:
 		v.cut()
 	case core.EditSelectAll:
-		v.clearSink()
 		v.s.Run(SelectAll)
 		v.takeTouchSelection()
 	}

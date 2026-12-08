@@ -455,8 +455,8 @@ func TestDesktopDoesNotOpenTouchHandlesOrEditMenu(t *testing.T) {
 	s := session(t, "one two three\n")
 	app := nsgotest.Start(t, view(s), desktop())
 	app.Settle()
-	app.Press("text:one two three")
-	app.Press("text:one two three")
+	app.Press("id:rich-editor-content >> text:one two three")
+	app.Press("id:rich-editor-content >> text:one two three")
 	if app.Exists("id:rich-editor-selection-handle-start") || app.EditMenu != nil {
 		t.Fatalf("desktop double-click showed touch handles or edit menu: %+v", app.EditMenu)
 	}

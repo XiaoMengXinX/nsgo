@@ -88,10 +88,14 @@ func registerInput() {
 	}}
 	deleteBackward := objc.MethodDef{Cmd: sel("deleteBackward"), Fn: func(self objc.ID, cmd objc.SEL) {
 		in := inputOf(self)
-		empty := in != nil && in.text() == ""
+		empty := false
+		if in != nil {
+			r, ok := in.selection()
+			empty = in.text() == "" || ok && r == (driver.TextRange{})
+		}
 		apple.Super(self, cmd)
-		// Deleting in an empty field changes nothing, so no delegate call
-		// reports it.
+		// Deleting at the start of the field changes nothing, so no
+		// delegate call reports it.
 		if empty {
 			in.fs.Key("Backspace")
 		}

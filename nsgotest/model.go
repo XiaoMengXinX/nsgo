@@ -774,7 +774,7 @@ func (a *App) apply(b *driver.MountBatch) {
 				held := it
 				v.held = &held
 			} else if a.edits[it.ID] <= it.Count {
-				v.Text = it.Value
+				v.setValue(it.Value)
 				resized = append(resized, v)
 			}
 		case driver.ItemSelection:
@@ -2536,4 +2536,15 @@ func (a *App) evictCanvasImages(reserve int, pass uint64) {
 		delete(a.canvasImages, oldest)
 		unkept--
 	}
+}
+
+// setValue sets field v's text as the app's value, keeping the caret at
+// the end if it was there, as the platforms' fields do.
+func (v *View) setValue(text string) {
+	n := driver.UTF16Len(text)
+	if v.Selection.End >= driver.UTF16Len(v.Text) {
+		v.Selection = driver.TextRange{Start: n, End: n}
+	}
+	v.Selection = driver.TextRange{Start: min(v.Selection.Start, n), End: min(v.Selection.End, n)}
+	v.Text = text
 }

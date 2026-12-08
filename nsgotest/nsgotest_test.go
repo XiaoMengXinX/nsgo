@@ -1142,7 +1142,7 @@ func TestFieldSelectAllKeyYieldsToApplicationMenu(t *testing.T) {
 			if chosen != 1 {
 				t.Fatalf("the menu item ran %d times, want once", chosen)
 			}
-			if s := app.Find("id:field").Selection; s.Start != 0 || s.End != 0 {
+			if s := app.Find("id:field").Selection; s.Start != 5 || s.End != 5 {
 				t.Fatalf("the menu item left field selection %+v", s)
 			}
 		})

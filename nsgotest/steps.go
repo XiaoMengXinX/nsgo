@@ -637,8 +637,9 @@ func (a *App) tabTo(selector string, v *View) {
 	a.t.Fatalf("nsgotest: %q could not take the keyboard focus\n%s", selector, a.Dump())
 }
 
-// Type types text at the end of the field selector names (the match or
-// the first field in it), as a keyboard does: the field takes the focus,
+// Type types text over the selection of the field selector names (the
+// match or the first field in it), at the end unless the app selected
+// elsewhere, as a keyboard does: the field takes the focus,
 // then each character is a key (KeyPress) and an edit (ChangeText); a
 // line break in a single-line field is the return key, as Submit. A
 // character past MaxLength is dropped.
@@ -694,7 +695,8 @@ func (a *App) Submit(selector string) {
 
 // KeyPress types key in the field selector names, as a key the user
 // presses: its text, "Backspace" or "Enter". It reports the key, then
-// edits the end of the text as the key would; Enter is the return key.
+// edits the text at the selection as the key would; Enter is the return
+// key.
 func (a *App) KeyPress(selector, key string) {
 	a.t.Helper()
 	v := a.inputStep(selector, "keyPress")
@@ -713,19 +715,42 @@ func (a *App) typeKey(v *View, key string) {
 	case "Enter":
 		a.returnKey(v)
 	case "Backspace":
+		// The field deletes what was before the caret as the key went
+		// down: nothing at its start, whatever the key's handler did.
+		text := v.Text
+		left, right := v.selected()
+		if left == right && left > 0 {
+			_, size := utf8.DecodeLastRuneInString(text[:left])
+			left -= size
+		}
 		a.send(v, driver.Event{Kind: driver.EventKeyPress, Text: key})
-		if r := []rune(v.Text); len(r) > 0 {
-			a.edit(v, string(r[:len(r)-1]))
+		if left != right {
+			a.editTo(v, text[:left]+text[right:], driver.UTF16Len(text[:left]))
 		}
 	default:
 		a.send(v, driver.Event{Kind: driver.EventKeyPress, Text: key})
-		if add, ok := driver.LimitEdit(v.Text, 0, key, v.Input.MaxLength); ok && add != "" {
-			a.edit(v, v.Text+add)
-		}
+		a.insert(v, key)
 	}
 }
 
-// key types c at the end of field v: a key, then the edit, within
+// selected is field v's selection, as byte offsets in its text.
+func (v *View) selected() (left, right int) {
+	n := driver.UTF16Len(v.Text)
+	start := min(max(v.Selection.Start, 0), n)
+	end := min(max(v.Selection.End, start), n)
+	return driver.UTF16Offset(v.Text, start), driver.UTF16Offset(v.Text, end)
+}
+
+// insert replaces field v's selection with text, within MaxLength, and
+// leaves the caret after it.
+func (a *App) insert(v *View, text string) {
+	left, right := v.selected()
+	if add, ok := driver.LimitEdit(v.Text, driver.UTF16Len(v.Text[left:right]), text, v.Input.MaxLength); ok && add != "" {
+		a.editTo(v, v.Text[:left]+add+v.Text[right:], driver.UTF16Len(v.Text[:left]+add))
+	}
+}
+
+// key types c over the selection of field v: a key, then the edit, within
 // MaxLength.
 func (a *App) key(v *View, c rune) {
 	name := string(c)
@@ -733,17 +758,7 @@ func (a *App) key(v *View, c rune) {
 		name = "Enter"
 	}
 	a.send(v, driver.Event{Kind: driver.EventKeyPress, Text: name})
-	if max := v.Input.MaxLength; max > 0 && driver.UTF16Len(v.Text)+utf16Len(c) > max {
-		return
-	}
-	a.edit(v, v.Text+string(c))
-}
-
-func utf16Len(c rune) int {
-	if c >= 0x10000 {
-		return 2
-	}
-	return 1
+	a.insert(v, string(c))
 }
 
 // returnKey is Return in field v, as its SubmitBehavior resolves.
@@ -765,12 +780,16 @@ func (a *App) returnKey(v *View) {
 
 // edit sets field v's text as a user's edit, the caret at its end.
 func (a *App) edit(v *View, text string) {
+	a.editTo(v, text, driver.UTF16Len(text))
+}
+
+// editTo is edit with the caret at caret, in UTF-16 units.
+func (a *App) editTo(v *View, text string, caret int) {
 	a.edits[v.ID]++
 	v.Text = text
 	a.syncInputContent(v)
 	a.dispatch(driver.Event{Kind: driver.EventChangeText, ID: v.ID, Text: text, Count: a.edits[v.ID]})
-	end := driver.UTF16Len(text)
-	a.moveSelection(v, driver.TextRange{Start: end, End: end})
+	a.moveSelection(v, driver.TextRange{Start: caret, End: caret})
 	if v.Events.Has(driver.EventCaretMove) && !a.noCaretMoves {
 		at, size := v.caret()
 		a.dispatch(driver.Event{Kind: driver.EventCaretMove, ID: v.ID, Point: at, Size: size})
@@ -900,7 +919,7 @@ func (a *App) Compose(selector, text string) {
 	if it := v.held; it != nil {
 		v.held = nil
 		if a.edits[v.ID] <= it.Count {
-			v.Text = it.Value
+			v.setValue(it.Value)
 			a.syncInputContent(v)
 		}
 	}

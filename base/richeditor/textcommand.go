@@ -8,7 +8,6 @@ func (v *rv) textCommand(cmd string) {
 	if v.composing.GetUntracked() != "" {
 		return
 	}
-	v.clearSink()
 	// A command an arrow or delete key also gives is offered to the keymap
 	// under that key's name first, as keys does, so extensions that take
 	// the key (tables, suggestions) take the command too.
