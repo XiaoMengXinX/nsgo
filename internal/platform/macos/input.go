@@ -494,7 +494,9 @@ func (in *input) selectRange(r driver.TextRange) bool {
 }
 
 // replaceText sets the text without reporting it, keeping the caret
-// where it was, at the end if it was there.
+// where it was, at the end if it was there. The caret it leaves is the
+// app's, not the user's: a selection the app sets with the text lands
+// after it, and reporting this one would undo it.
 func (in *input) replaceText(text string) {
 	old := driver.UTF16Len(in.text())
 	caret, ok := in.selection()
@@ -511,7 +513,9 @@ func (in *input) replaceText(text string) {
 	}
 	in.applying = false
 	in.updatePlaceholder()
-	in.selectionChanged()
+	if r, ok := in.selection(); ok {
+		in.fs.SetSelection(r)
+	}
 }
 
 // styleLines styles a text view's lines after its text is replaced.
@@ -762,9 +766,11 @@ func usedTextHeight(tv objc.ID) float64 {
 	return 0
 }
 
-// selectionChanged reports the user's selection.
+// selectionChanged reports the user's selection. During an edit, which
+// moves the selection before its text changes, it waits: changed reports
+// the selection after the text.
 func (in *input) selectionChanged() {
-	if in == nil || in.applying || in.focusing || !in.fs.Events.Has(driver.EventSelectionChange) {
+	if in == nil || in.applying || in.focusing || in.editing || !in.fs.Events.Has(driver.EventSelectionChange) {
 		return
 	}
 	e := in.editor()
