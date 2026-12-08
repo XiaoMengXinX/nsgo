@@ -194,13 +194,18 @@ type sinkBlock struct {
 	atoms   wordAtoms
 }
 
-// A single-line UITextField keeps these stand-ins for line breaks and inline nodes.
 const sinkBreak, sinkAtom = "\u2029", "\u2063"
 
 var sinkReplacer = strings.NewReplacer("\n", sinkBreak, "\r", sinkBreak, "\ufffc", sinkAtom)
+var windowsSinkReplacer = strings.NewReplacer("\n", " ", "\r", " ", "\u2028", " ", "\u2029", " ", "\v", " ", "\ufffc", sinkAtom)
 
 // sinkTextOf joins doc's textblocks and preserves UTF-16 offsets within each one.
-func sinkTextOf(doc *Node) (string, []sinkBlock) {
+func sinkTextOf(doc *Node, os core.OS) (string, []sinkBlock) {
+	separator, replacer := sinkBreak, sinkReplacer
+	if os == core.OSWindows {
+		// Single-line RichEdit truncates the field at a paragraph or line separator.
+		separator, replacer = " ", windowsSinkReplacer
+	}
 	var text strings.Builder
 	var blocks []sinkBlock
 	at := 0
@@ -209,11 +214,11 @@ func sinkTextOf(doc *Node) (string, []sinkBlock) {
 			return true
 		}
 		if blocks != nil {
-			text.WriteString(sinkBreak)
+			text.WriteString(separator)
 			at++
 		}
 		t, atoms := wordText(n)
-		t = sinkReplacer.Replace(t)
+		t = replacer.Replace(t)
 		blocks = append(blocks, sinkBlock{at: at, pos: pos + 1, atoms: atoms})
 		text.WriteString(t)
 		at += utf16Len(t)
@@ -271,7 +276,7 @@ func (v *rv) syncSink() {
 	if v.held {
 		if st.Doc != v.sinkDoc {
 			v.sinkDoc = st.Doc
-			v.sinkText, v.sinkBlocks = sinkTextOf(st.Doc)
+			v.sinkText, v.sinkBlocks = sinkTextOf(st.Doc, v.cx.Env().OS())
 		}
 		text = v.sinkText
 		at := v.sinkAt(st.Selection.Head())

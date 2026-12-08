@@ -1,21 +1,22 @@
-//go:build ios && nsgotest
-
-package ios_test
+package richeditor_test
 
 import (
 	"strings"
 	"testing"
 
+	_ "github.com/nsgo-dev/nsgo"
 	"github.com/nsgo-dev/nsgo/base/richeditor"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
+func TestMain(m *testing.M) { nsgotest.Main(m) }
+
 func TestRichEditorTypingPreservesCodeBlock(t *testing.T) {
 	const title = "代码与链接"
 	s, err := richeditor.NewSession(richeditor.SessionConfig{
 		Extensions: richeditor.StarterKit(richeditor.StarterOptions{}),
-		Markdown:   "# " + title + "\n\nInline `code`.\n\n```python\nprint(1)\n\nprint(2)\n```\n",
+		Markdown:   "# " + title + "\n\nInline `code`.\n\n```python\n# 🙂\u2028a\u2029b\vc\nprint(1)\n\nprint(2)\n```\n",
 	})
 	if err != nil {
 		t.Fatal(err)
