@@ -589,13 +589,33 @@ final class InputField extends EditText {
         if (count < this.count) return;
         this.count = count;
         if (text.contentEquals(getText())) return;
-        applying = true;
-        known = text;
         int selection = getSelectionEnd();
         boolean atEnd = selection >= length();
-        setText(text);
-        setSelection(atEnd ? text.length() : Math.min(Math.max(selection, 0), text.length()));
-        applying = false;
+        applying = true;
+        beginBatchEdit();
+        try {
+            if (hasFocus()) {
+                // TextView.setText invalidates the IME's input, interrupting
+                // held backspace when a rich editor updates its input sink.
+                Editable editable = getText();
+                InputFilter[] filters = editable.getFilters();
+                // Apply the field's filters as setText does, without the
+                // editable's key listener and undo filter for user edits.
+                editable.setFilters(getFilters());
+                try {
+                    editable.replace(0, editable.length(), text);
+                } finally {
+                    editable.setFilters(filters);
+                }
+            } else {
+                setText(text);
+            }
+            known = getText().toString();
+            setSelection(atEnd ? length() : Math.min(Math.max(selection, 0), length()));
+        } finally {
+            endBatchEdit();
+            applying = false;
+        }
     }
 
     /**
