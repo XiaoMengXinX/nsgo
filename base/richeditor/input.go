@@ -194,12 +194,12 @@ type sinkBlock struct {
 	atoms   wordAtoms
 }
 
-// The sink's text ends each textblock's with sinkBreak and stands sinkAtom
-// for an inline node: a single-line UITextField makes line breaks spaces
-// and drops U+FFFC.
+// A single-line UITextField keeps these stand-ins for line breaks and inline nodes.
 const sinkBreak, sinkAtom = "\u2029", "\u2063"
 
-// sinkTextOf is the text of doc's textblocks, a line each.
+var sinkReplacer = strings.NewReplacer("\n", sinkBreak, "\r", sinkBreak, "\ufffc", sinkAtom)
+
+// sinkTextOf joins doc's textblocks and preserves UTF-16 offsets within each one.
 func sinkTextOf(doc *Node) (string, []sinkBlock) {
 	var text strings.Builder
 	var blocks []sinkBlock
@@ -213,7 +213,7 @@ func sinkTextOf(doc *Node) (string, []sinkBlock) {
 			at++
 		}
 		t, atoms := wordText(n)
-		t = strings.ReplaceAll(t, "\ufffc", sinkAtom)
+		t = sinkReplacer.Replace(t)
 		blocks = append(blocks, sinkBlock{at: at, pos: pos + 1, atoms: atoms})
 		text.WriteString(t)
 		at += utf16Len(t)
