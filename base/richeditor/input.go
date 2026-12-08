@@ -395,7 +395,9 @@ func (v *rv) onRange(pt core.Point, from, to int) bool {
 }
 
 func (v *rv) pressDown(pt core.Point, clicks int, mods core.Modifiers) {
-	defer v.focusAtSelection()
+	// Focus is applied after layout. Queue it during the press, while
+	// the click still lets a confined editor take focus.
+	defer v.sinkRef.Focus()
 	x, y := float64(pt.X), float64(pt.Y)
 	pos, ok := v.PosAtCoords(x, y)
 	if !ok {

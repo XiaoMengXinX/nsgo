@@ -2149,6 +2149,57 @@ func TestRichEditorDemoOnPhones(t *testing.T) {
 	}
 }
 
+func TestRichEditorFocusesConfinedDocument(t *testing.T) {
+	if nsgotest.Target() != "macos" {
+		t.Skip("requires AppKit focus and scrolling")
+	}
+	const paragraph = "Target paragraph"
+	s, err := richeditor.NewSession(richeditor.SessionConfig{
+		Extensions: richeditor.StarterKit(richeditor.StarterOptions{}),
+		Markdown: strings.Repeat("A paragraph before the target.\n\n", 24) + paragraph +
+			"\n\n" + strings.Repeat("A paragraph after the target.\n\n", 10),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fill := core.Style{FlexGrow: 1}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return core.View{Style: fill, Children: []core.Node{core.Func(func(cx *core.Scope) core.Node {
+			cx.Confine()
+			return core.Scroll{TestID: "document-scroll", Style: fill, Children: []core.Node{
+				richeditor.View{Editor: s, Label: "Document", Style: core.Style{
+					Height: core.Pt(1600), FlexShrink: core.NoShrink,
+				}},
+			}}
+		})}}
+	})
+	const scroll = "id:document-scroll"
+	const target = "id:rich-editor-content >> text:" + paragraph
+	app.ScrollIntoView(target)
+	app.Scroll(scroll, 60)
+	before := app.Find(scroll).Offset.Y
+	if before <= 0 {
+		t.Fatal("the target paragraph did not scroll into view")
+	}
+
+	app.Press(target)
+	if !app.Find("role:textbox Document").Focused {
+		t.Fatal("the first click did not focus the editor")
+	}
+	if after := app.Find(scroll).Offset.Y; after != before {
+		t.Fatalf("focusing the editor scrolled from %v to %v", before, after)
+	}
+	pos := s.State().Selection.FromPos()
+	if got := pos.Parent().TextContent(); got != paragraph {
+		t.Fatalf("the click placed the caret in %q, want %q", got, paragraph)
+	}
+	want := paragraph[:pos.ParentOffset] + "a" + paragraph[pos.ParentOffset:]
+	app.Key("a")
+	if got := s.State().Selection.FromPos().Parent().TextContent(); got != want {
+		t.Fatalf("typing after the first click left %q, want %q", got, want)
+	}
+}
+
 // TestRichEditorTakesTyping lays a document out and types into it on the
 // platform's text engine and input, under nsgo test -target.
 func TestRichEditorTakesTyping(t *testing.T) {
