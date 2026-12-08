@@ -95,3 +95,5 @@ On desktops, the web and Apple TV, views that take presses are Tab stops. Return
 ## The user's settings
 
 `cx.Env()` reports `ScreenReader()`, `ReduceMotion()`, `IncreaseContrast()`, `FontScale()` and `RTL()`. Text follows the user's text size unless `NoFontScaling` is set.
+
+On iPhone, NSGo maps its 13-point body size to the system's 17-point body size. Pass `nsgo.UseAuthoredFontSizes()` to `nsgo.Run` to use the app's own font sizes as the baseline for Dynamic Type.

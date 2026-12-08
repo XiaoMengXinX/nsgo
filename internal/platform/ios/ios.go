@@ -204,7 +204,8 @@ type surface struct {
 	// file, kept while it shows.
 	opening objc.ID
 	// appearance is the one the app forces, or the system's.
-	appearance driver.Appearance
+	appearance        driver.Appearance
+	authoredFontSizes bool
 	// rtl is the app's direction (driver.ItemDirection), which its
 	// navigation slides and swipes back in and its UIKit views lay out in
 	// once directed.
@@ -540,7 +541,8 @@ type Options struct {
 	// the first view.
 	Fonts []string
 	// Appearance is the appearance the app starts in.
-	Appearance driver.Appearance
+	Appearance        driver.Appearance
+	AuthoredFontSizes bool
 	// Perf shows the performance monitor over the app (perf.go).
 	Perf bool
 	// Updates is how the app updates (updates.go).
@@ -561,7 +563,7 @@ func Run(root engine.App, opts Options) {
 func newSurface(root engine.App, opts Options) *surface {
 	s := &surface{app: root, id: opts.ID, epoch: time.Now(), motions: map[*view]*apple.LayoutMotion{}, tops: map[*view]*view{}, slides: map[*view]*slide{}, appearance: opts.Appearance,
 		components: opts.Components, unknown: map[string]bool{}, accessories: map[driver.NodeID]*view{}, ownTexts: map[driver.NodeID]*view{},
-		perfOn: opts.Perf}
+		perfOn: opts.Perf, authoredFontSizes: opts.AuthoredFontSizes}
 	if automationBuild {
 		// nsgo dev's automation answers alerts as a test does.
 		s.alerts = map[uint32]shownAlert{}
@@ -589,7 +591,8 @@ func sceneWillConnect(self objc.ID, _ objc.SEL, scene, session, options objc.ID)
 	case runner.native == 0 || !multipleScenes() || runner.discarded && runner.window == 0:
 		s = runner
 	default:
-		s = newSurface(runner.app, Options{ID: runner.id, Components: runner.components, Appearance: runner.appearance})
+		s = newSurface(runner.app, Options{ID: runner.id, Components: runner.components, Appearance: runner.appearance,
+			AuthoredFontSizes: runner.authoredFontSizes})
 		s.test = runner.test
 		scenes = append(scenes, s)
 	}
@@ -981,7 +984,7 @@ func (s *surface) buildEnvironment(lazy bool) driver.Environment {
 		KeyboardDuration:  s.keyboardDuration,
 		Dark:              objc.Send[int](traits, sel("userInterfaceStyle")) == dark,
 		FontScale:         float32(objc.Send[float64](body, sel("pointSize")) / 17),
-		TypeScale:         phoneTypeScale(idiom),
+		TypeScale:         s.typeScale(idiom),
 		ReduceMotion:      uiReduceMotion(),
 		IncreaseContrast:  uiDarkerColors(),
 		ScreenReader:      uiVoiceOver(),
@@ -2919,9 +2922,9 @@ func scrolled(self objc.ID, _ objc.SEL, _ objc.ID) {
 // motionReduced uses a test's pinned preference for the renderer too; the system's environment is kept intact for future preference changes.
 func (s *surface) motionReduced() bool { return driver.Pinned(s.env, s.envPin).ReduceMotion }
 
-// phoneTypeScale is an iPhone's body text, 17 points, over the components' 13-point body, so a phone app reads at the size of the system's own; an iPad, a Mac and a TV keep the components' size.
-func phoneTypeScale(idiom driver.Idiom) float32 {
-	if idiom == driver.IdiomPhone {
+// typeScale maps the components' 13-point body to the iPhone's 17-point body.
+func (s *surface) typeScale(idiom driver.Idiom) float32 {
+	if idiom == driver.IdiomPhone && !s.authoredFontSizes {
 		return 17.0 / 13
 	}
 	return 1

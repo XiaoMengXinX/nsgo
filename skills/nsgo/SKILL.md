@@ -84,6 +84,8 @@ func Root(cx *core.Scope) core.Node {
 func main() { nsgo.Run(Root) }
 ```
 
+Pass `nsgo.UseAuthoredFontSizes()` to `nsgo.Run` when the app supplies its own iPhone typography. Dynamic Type still scales the text. [Accessibility](https://nsgo.dev/docs/accessibility.md#the-users-settings)
+
 - For touch controls at a phone's screen edge, [hold system gesture deferrals](https://nsgo.dev/docs/services/#system-edge-gestures) for the controls' lifetime.
 - `Overflow: core.Hidden` clips children inside the box's border, as CSS clips to the padding box, and preserves the box's own outer shadows and outline on Android, Windows, Linux, the web and Apple ([layout](https://nsgo.dev/docs/layout.md#position)).
 - A component runs once. What changes later is driven by signals read inside the functions an element calls (`ContentFunc`, `StyleFunc`, `ClassFunc`, `Disabled`, `When`, `Count`): only those parts update. Reading `count.Get()` while building, outside such a function, takes the value once and never updates.

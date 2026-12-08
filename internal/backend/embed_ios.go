@@ -25,7 +25,8 @@ var (
 )
 
 func run(root engine.App, app func(*core.Scope), o Options) {
-	ios.Embed(rootOf(root, app), ios.Options{ID: id, Components: o.Components, Fonts: o.Fonts, Appearance: o.Appearance})
+	ios.Embed(rootOf(root, app), ios.Options{ID: id, Components: o.Components, Fonts: o.Fonts, Appearance: o.Appearance,
+		AuthoredFontSizes: o.AuthoredFontSizes})
 	close(embedded)
 	select {}
 }

@@ -94,6 +94,12 @@ func Appearance(appearance core.Appearance) Option {
 	return func(o *options) { o.platform.Appearance = appearance }
 }
 
+// UseAuthoredFontSizes uses the app's font sizes as the baseline on iPhone.
+// The user's Dynamic Type setting still scales the text.
+func UseAuthoredFontSizes() Option {
+	return func(o *options) { o.platform.AuthoredFontSizes = true }
+}
+
 // WindowSize sizes the main window's content, in points: 480 by 640 by
 // default. desktop.OpenWindow's windows take it where they set no size.
 func WindowSize(width, height core.Points) Option {
