@@ -239,6 +239,7 @@ type rv struct {
 	lastDoc              *Node
 	goalX                float64
 	hasGoal              bool
+	lineUpstream         bool
 	press                pressState
 	touch                touchState
 	tableDrag            *core.Signal[tableDragState]
@@ -431,7 +432,9 @@ func (v *rv) changed(st *State, trs []*Transaction) {
 				v.reveal = true
 			}
 			if tr.DocChanged() || tr.SelectionSet() {
-				v.hasGoal = v.hasGoal && tr.Meta(keepGoal) != nil
+				upstream, vertical := tr.Meta(keepGoal).(bool)
+				v.hasGoal = v.hasGoal && vertical
+				v.lineUpstream = upstream
 			}
 		}
 		v.touchFollow()

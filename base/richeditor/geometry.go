@@ -67,7 +67,8 @@ func (v *rv) CoordsAtPos(pos int) (Rect2, bool) {
 			}
 		}
 	}
-	box, ok := b.ref.TextCaretBox(text, false)
+	upstream := v.lineUpstream && pos == v.s.State().Selection.Head()
+	box, ok := b.ref.TextCaretBox(text, upstream)
 	if !ok {
 		return Rect2{frame.X, frame.Y, 0, frame.Height}, true
 	}
@@ -128,6 +129,54 @@ func (v *rv) PosAtCoords(x, y float64) (int, bool) {
 		return b.pos + 1, true
 	}
 	return b.pos + 1 + b.docOf(t), true
+}
+
+// adjacentLine tries the neighboring line in the current textblock before
+// crossing to a block in that direction. A point just outside a block can
+// still be nearer that block than the next one when the editor has a gap.
+func (v *rv) adjacentLine(current *block, caret Rect2, x float64, dir int) (int, bool, bool) {
+	edge := caret.Y
+	if dir > 0 {
+		edge += caret.Height
+	}
+	if current != nil {
+		frame, _ := v.boxOf(current)
+		y := edge + float64(dir) - frame.Y
+		offset, up, found := current.ref.TextCaretAt(core.Point{X: core.Points(x - frame.X), Y: core.Points(y)})
+		if found {
+			next, found := current.ref.TextCaretBox(offset, up)
+			if found && float64(dir)*(frame.Y+float64(next.Origin.Y)-caret.Y) > 0 {
+				return current.pos + 1 + current.docOf(offset), up, true
+			}
+		}
+	}
+	best := math.Inf(1)
+	var target *block
+	var box Rect2
+	for _, b := range v.textblocks {
+		if b == current {
+			continue
+		}
+		frame, found := v.boxOf(b)
+		if !found {
+			continue
+		}
+		if dir < 0 && frame.Y+frame.Height > caret.Y || dir > 0 && frame.Y < caret.Y+caret.Height {
+			continue
+		}
+		if distance := rectDistance(frame, x, edge); distance < best {
+			best, target, box = distance, b, frame
+		}
+	}
+	if target == nil {
+		return 0, false, false
+	}
+	y := box.Height
+	if dir > 0 {
+		y = 0
+	}
+	offset, upstream, _ := target.ref.TextCaretAt(core.Point{X: core.Points(x - box.X), Y: core.Points(y)})
+	return target.pos + 1 + target.docOf(offset), upstream, true
 }
 
 // leafAt is the atom block at a point.

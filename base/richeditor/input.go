@@ -287,32 +287,25 @@ func (v *rv) moveLine(dir int, extend bool) {
 			return
 		}
 	}
-	r, ok := v.CoordsAtPos(sel.Head())
+	head := sel.Head()
+	r, ok := v.CoordsAtPos(head)
 	if !ok {
 		return
 	}
 	if !v.hasGoal {
 		v.goalX, v.hasGoal = r.X, true
 	}
-	y := r.Y - 1
-	if dir > 0 {
-		y = r.Y + r.Height + 1
-	}
-	pos, ok := v.PosAtCoords(v.goalX, y)
+	pos, upstream, ok := v.adjacentLine(v.textblockAt(head), r, v.goalX, dir)
 	if !ok {
-		return
-	}
-	if pos == sel.Head() {
-		pos = 0
-		if dir > 0 {
-			pos = st.Doc.Content.Size
-		}
 		v.docEnd(dir, extend)
 		return
 	}
-	goal, had := v.goalX, v.hasGoal
-	v.s.setHead(pos, extend, dir)
-	v.goalX, v.hasGoal = goal, had
+	to := st.Doc.Resolve(pos)
+	from := to
+	if extend {
+		from = sel.AnchorPos()
+	}
+	v.s.Dispatch(st.Tr().SetSelection(TextSelectionBetween(from, to, dir)).SetMeta(keepGoal, upstream).ScrollIntoView())
 }
 
 func (v *rv) movePage(dir int, extend bool) {
