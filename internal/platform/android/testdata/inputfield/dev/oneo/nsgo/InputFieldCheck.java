@@ -225,5 +225,175 @@ public final class InputFieldCheck {
                 throw new AssertionError("maxLength=0 did not preserve system LengthFilter");
             }
         }
+
+        // 9. Focused setValue edits Editable in place inside balanced beginBatchEdit/endBatchEdit
+        // without calling setText, applies getFilters() during replace and restores original
+        // editable filters afterward, updates known, clamps selection to post-filter length(),
+        // and emits no EVENT_CHANGE_TEXT.
+        {
+            Fixture f = new Fixture(false);
+            f.field.notifyWatcherOnReplace = true;
+            f.field.setValue("12345", f.field.count);
+            f.field.setSelection(4); // not at end (4 < 5), exceeds post-filter length 3
+            f.configure(false, 3, false, false);
+
+            final int[] editableFilterCalls = new int[1];
+            InputFilter editableOnly = (source, start, end, dest, dstart, dend) -> {
+                editableFilterCalls[0]++;
+                return "blocked";
+            };
+            InputFilter[] originalEditableFilters = new InputFilter[] {editableOnly};
+            f.field.getText().setFilters(originalEditableFilters);
+
+            int setTextBefore = f.field.setTextCalls;
+            int replaceBefore = f.field.replaceCalls;
+            int beginBefore = f.field.beginBatchEditCalls;
+            int endBefore = f.field.endBatchEditCalls;
+            List<String> eventsBefore = new ArrayList<>(f.events);
+
+            f.field.setValue("abcdef", f.field.count);
+
+            if (f.field.setTextCalls != setTextBefore) {
+                throw new AssertionError("focused setValue unexpectedly called setText: "
+                        + (f.field.setTextCalls - setTextBefore));
+            }
+            if (f.field.replaceCalls != replaceBefore + 1) {
+                throw new AssertionError("focused setValue did not edit Editable in place: replaceCalls="
+                        + (f.field.replaceCalls - replaceBefore));
+            }
+            if (f.field.beginBatchEditCalls != beginBefore + 1
+                    || f.field.endBatchEditCalls != endBefore + 1
+                    || f.field.batchEditDepth != 0
+                    || f.field.lastReplaceBatchDepth != 1) {
+                throw new AssertionError("focused setValue batch edit unbalanced: begin="
+                        + (f.field.beginBatchEditCalls - beginBefore)
+                        + " end=" + (f.field.endBatchEditCalls - endBefore)
+                        + " depth=" + f.field.batchEditDepth
+                        + " replaceDepth=" + f.field.lastReplaceBatchDepth);
+            }
+            if (editableFilterCalls[0] != 0) {
+                throw new AssertionError("focused setValue ran original editable filter during replace");
+            }
+            if (f.field.getText().getFilters() != originalEditableFilters) {
+                throw new AssertionError("focused setValue did not restore original editable filters");
+            }
+            expectText("focused-setValue-filtered", f.field, "abc");
+            if (f.field.getSelectionStart() != 3 || f.field.getSelectionEnd() != 3) {
+                throw new AssertionError("focused setValue selection = ("
+                        + f.field.getSelectionStart() + ", " + f.field.getSelectionEnd()
+                        + "), want (3, 3)");
+            }
+            if (!f.events.equals(eventsBefore)) {
+                throw new AssertionError("focused setValue emitted unexpected events: " + f.events);
+            }
+            // known must match post-filter "abc" (not stale "12345" or unfiltered "abcdef"):
+            // a subsequent watcher notification or blur must not emit EVENT_CHANGE_TEXT.
+            f.field.notifyAfterTextChanged();
+            if (!f.events.equals(eventsBefore)) {
+                throw new AssertionError("watcher after focused setValue emitted spurious change: " + f.events);
+            }
+            f.field.clearFocus();
+            List<String> wantAfterBlur = new ArrayList<>(eventsBefore);
+            wantAfterBlur.add("blur");
+            if (!f.events.equals(wantAfterBlur)) {
+                throw new AssertionError("blur after focused setValue emitted unexpected events: " + f.events);
+            }
+        }
+
+        // 10. Focused setValue with selection at end moves selection to post-filter length(),
+        // and restores editable filters and batch-edit balance even if a field filter throws.
+        {
+            Fixture f = new Fixture(false);
+            f.field.notifyWatcherOnReplace = true;
+            f.configure(false, 4, false, false);
+            f.field.setValue("hi", f.field.count); // selection at end (2 == 2)
+            f.field.setValue("123456", f.field.count);
+            expectText("focused-setValue-at-end", f.field, "1234");
+            if (f.field.getSelectionStart() != 4 || f.field.getSelectionEnd() != 4) {
+                throw new AssertionError("focused setValue atEnd selection = ("
+                        + f.field.getSelectionStart() + ", " + f.field.getSelectionEnd()
+                        + "), want (4, 4)");
+            }
+            expect("focused-setValue-at-end-events", f.events, "focus");
+
+            InputFilter[] originalEditableFilters = new InputFilter[] {
+                (source, start, end, dest, dstart, dend) -> null
+            };
+            f.field.getText().setFilters(originalEditableFilters);
+            f.field.setFilters(new InputFilter[] {
+                (source, start, end, dest, dstart, dend) -> {
+                    throw new IllegalStateException("filter failure");
+                }
+            });
+            boolean threw = false;
+            try {
+                f.field.setValue("boom", f.field.count);
+            } catch (IllegalStateException expected) {
+                threw = true;
+            }
+            if (!threw) {
+                throw new AssertionError("expected filter exception to propagate");
+            }
+            if (f.field.getText().getFilters() != originalEditableFilters) {
+                throw new AssertionError("focused setValue did not restore editable filters after exception");
+            }
+            if (f.field.batchEditDepth != 0
+                    || f.field.beginBatchEditCalls != f.field.endBatchEditCalls) {
+                throw new AssertionError("focused setValue left batch edit unbalanced after exception");
+            }
+            // applying must be cleared so subsequent user edits still report EVENT_CHANGE_TEXT.
+            f.ic.commitText("!", 1);
+            expect("after-filter-exception-user-edit", f.events, "focus", "change:1234!");
+        }
+
+        // 11. Unfocused setValue still calls setText inside balanced beginBatchEdit/endBatchEdit,
+        // applies field filters, clamps selection to post-filter length(), updates known,
+        // and emits no EVENT_CHANGE_TEXT.
+        {
+            Fixture f = new Fixture(false);
+            f.field.notifyWatcherOnReplace = true;
+            f.field.setValue("12345", f.field.count);
+            f.field.setSelection(4);
+            f.configure(false, 3, false, false);
+            f.field.clearFocus();
+
+            int setTextBefore = f.field.setTextCalls;
+            int replaceBefore = f.field.replaceCalls;
+            int beginBefore = f.field.beginBatchEditCalls;
+            int endBefore = f.field.endBatchEditCalls;
+            List<String> eventsBefore = new ArrayList<>(f.events);
+
+            f.field.setValue("abcdef", f.field.count);
+
+            if (f.field.setTextCalls != setTextBefore + 1) {
+                throw new AssertionError("unfocused setValue did not call setText: "
+                        + (f.field.setTextCalls - setTextBefore));
+            }
+            if (f.field.replaceCalls != replaceBefore) {
+                throw new AssertionError("unfocused setValue unexpectedly edited Editable in place: "
+                        + (f.field.replaceCalls - replaceBefore));
+            }
+            if (f.field.beginBatchEditCalls != beginBefore + 1
+                    || f.field.endBatchEditCalls != endBefore + 1
+                    || f.field.batchEditDepth != 0) {
+                throw new AssertionError("unfocused setValue batch edit unbalanced: begin="
+                        + (f.field.beginBatchEditCalls - beginBefore)
+                        + " end=" + (f.field.endBatchEditCalls - endBefore)
+                        + " depth=" + f.field.batchEditDepth);
+            }
+            expectText("unfocused-setValue-filtered", f.field, "abc");
+            if (f.field.getSelectionStart() != 3 || f.field.getSelectionEnd() != 3) {
+                throw new AssertionError("unfocused setValue selection = ("
+                        + f.field.getSelectionStart() + ", " + f.field.getSelectionEnd()
+                        + "), want (3, 3)");
+            }
+            if (!f.events.equals(eventsBefore)) {
+                throw new AssertionError("unfocused setValue emitted unexpected events: " + f.events);
+            }
+            f.field.notifyAfterTextChanged();
+            if (!f.events.equals(eventsBefore)) {
+                throw new AssertionError("watcher after unfocused setValue emitted spurious change: " + f.events);
+            }
+        }
     }
 }
