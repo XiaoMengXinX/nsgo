@@ -151,12 +151,13 @@ func (v *rv) flushSink(composed bool) {
 	removed, added := held[start:len(held)-end], text[start:len(text)-end]
 	st := v.s.State()
 	sel := st.Selection
+	mapped := v.held && st.Doc == v.sinkDoc && held == v.sinkText
 	from, to := 0, 0
-	if v.held {
+	if mapped {
 		from, to = v.sinkPos(utf16Len(held[:start])), v.sinkPos(utf16Len(held[:len(held)-end]))
 	}
 	switch {
-	case !v.held:
+	case !mapped:
 		for range utf8.RuneCountInString(removed) {
 			v.s.HandleKey("Backspace")
 		}
@@ -247,13 +248,13 @@ func (v *rv) sinkAt(pos int) int {
 // comes with an edit, which Android reports before the text, is the edit's.
 func (v *rv) sinkMoved(r core.TextRange) {
 	r = core.TextRange{Start: min(r.Start, r.End), End: max(r.Start, r.End)}
-	edits := v.edits
+	edits, doc := v.edits, v.sinkDoc
 	v.cx.Post(func() {
-		if !v.held || edits != v.edits || r == v.sinkSel || v.composing.GetUntracked() != "" || r.End > utf16Len(v.typed) {
+		st := v.s.State()
+		if !v.held || edits != v.edits || doc != v.sinkDoc || st.Doc != v.sinkDoc || v.typed != v.sinkText || r == v.sinkSel || v.composing.GetUntracked() != "" || r.Start < 0 || r.End > utf16Len(v.typed) {
 			return
 		}
 		v.sinkSel = r
-		st := v.s.State()
 		if sel := TextSelectionAt(st.Doc, v.sinkPos(r.Start), v.sinkPos(r.End)); !sel.Eq(st.Selection) {
 			v.s.Dispatch(st.Tr().SetSelection(sel))
 		}
