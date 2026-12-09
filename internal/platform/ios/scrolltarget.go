@@ -26,10 +26,6 @@ var (
 	selHandGlide  = sel("nsgoHandGlide:")
 )
 
-// decelerationRate is UIScrollViewDecelerationRateNormal, the speed kept
-// per millisecond.
-const decelerationRate = 0.998
-
 // handScroll is a view's hand off of the scrolls that begin on it.
 type handScroll struct {
 	pan    objc.ID // its UIPanGestureRecognizer
@@ -58,16 +54,16 @@ func (v *view) setScrollTarget(target driver.NodeID) {
 		r.Send(selRelease)
 		v.hand = &handScroll{pan: r}
 	case target == 0 && v.hand != nil:
-		v.hand.stopGlide()
+		v.hand.stopGlide(false)
 		v.native.Send(sel("removeGestureRecognizer:"), v.hand.pan)
 		v.hand = nil
 	}
 }
 
-// scrollTarget returns the live scroll view v hands its scrolls to, or nil.
+// scrollTarget returns the live scrollable vertical view v hands its scrolls to, or nil.
 func (v *view) scrollTarget() *view {
 	t := v.surface.viewOf(v.props.ScrollTarget)
-	if t == nil || t.sc == nil || t.sc.config.Horizontal {
+	if t == nil || t.sc == nil || t.sc.config.Horizontal || !objc.Send[bool](t.native, sel("isScrollEnabled")) {
 		return nil
 	}
 	return t
@@ -80,7 +76,7 @@ func handShouldBegin(v *view, r objc.ID) bool {
 		return false
 	}
 	d := objc.Send[apple.CGPoint](r, selVelocity, v.native)
-	return math.Abs(d.Y) > math.Abs(d.X)
+	return handShouldBeginDelta(d.X, d.Y)
 }
 
 func handScrolled(self objc.ID, _ objc.SEL, r objc.ID) {
@@ -91,8 +87,8 @@ func handScrolled(self objc.ID, _ objc.SEL, r objc.ID) {
 	h := v.hand
 	switch objc.Send[int](r, selState) {
 	case stateBegan:
-		h.stopGlide()
 		t := v.scrollTarget()
+		h.stopGlide(t != nil && h.target == t)
 		if t == nil {
 			return
 		}
@@ -125,6 +121,7 @@ func handScrolled(self objc.ID, _ objc.SEL, r objc.ID) {
 			// scrollViewDidEndScrollingAnimation.
 			at.Y = min(max(at.Y, start.Y), end.Y)
 			h.stopLink()
+			h.target = nil
 			t.native.Send(sel("setContentOffset:animated:"), at, true)
 			return
 		}
@@ -155,12 +152,12 @@ func handGlided(self objc.ID, _ objc.SEL, link objc.ID) {
 	}
 	t := h.live()
 	if t == nil {
-		h.stopGlide()
+		h.stopGlide(false)
 		return
 	}
 	if objc.Send[bool](t.native, sel("isTracking")) {
 		// Caught by the finger: the scroll view's own drag goes on from here.
-		h.stopGlide()
+		h.stopGlide(true)
 		return
 	}
 	now := objc.Send[float64](link, sel("targetTimestamp"))
@@ -169,14 +166,16 @@ func handGlided(self objc.ID, _ objc.SEL, link objc.ID) {
 	}
 	dt := now - h.last
 	h.last = now
-	h.speed *= math.Pow(decelerationRate, dt*1000)
 	start, end := scrollLimits(t.native)
 	at := objc.Send[apple.CGPoint](t.native, selContentOffset)
-	y := at.Y + h.speed*dt
-	edge := y <= start.Y || y >= end.Y
-	h.place(min(max(y, start.Y), end.Y))
-	if edge || math.Abs(h.speed) < 10 {
-		h.stopGlide()
+	nextY, nextSpeed, step, done := handGlideStep(at.Y, h.speed, dt, start.Y, end.Y)
+	if !step {
+		return
+	}
+	h.speed = nextSpeed
+	h.place(nextY)
+	if done {
+		h.stopGlide(false)
 	}
 }
 
@@ -208,8 +207,9 @@ func (h *handScroll) stopLink() {
 	}
 }
 
-// stopGlide ends a drag or glide, reporting a glide at rest.
-func (h *handScroll) stopGlide() {
+// stopGlide ends a drag or glide. When caught is true (a new drag took over),
+// only EventMomentumEnd is emitted, matching UIKit's scroll-end contract.
+func (h *handScroll) stopGlide(caught bool) {
 	h.stopLink()
 	if !h.glides {
 		return
@@ -217,22 +217,19 @@ func (h *handScroll) stopGlide() {
 	h.glides = false
 	if t := h.live(); t != nil {
 		t.scrollEvent(driver.EventMomentumEnd)
-		t.scrollEvent(driver.EventScrollEnd)
+		if !caught {
+			t.scrollEvent(driver.EventScrollEnd)
+		}
 	}
 	h.target = nil
 }
 
 // stretched is where offset y shows scroll view n, past its edges giving
-// way less the further it goes, as UIScrollView's rubber band.
+// way less the further it goes when bounces are enabled, as UIScrollView's
+// rubber band.
 func stretched(n objc.ID, y float64) float64 {
 	start, end := scrollLimits(n)
 	d := objc.Send[apple.CGRect](n, selBounds).Size.Height
-	band := func(x float64) float64 { return (1 - 1/(x*0.55/d+1)) * d }
-	switch {
-	case y < start.Y:
-		return start.Y - band(start.Y-y)
-	case y > end.Y:
-		return end.Y + band(y-end.Y)
-	}
-	return y
+	bounces := objc.Send[bool](n, sel("bounces"))
+	return handStretch(y, start.Y, end.Y, d, bounces)
 }

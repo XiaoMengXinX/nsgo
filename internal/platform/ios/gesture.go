@@ -181,7 +181,12 @@ func gestureMethods() []objc.MethodDef {
 		{Cmd: selHoverAction, Fn: hovered},
 		{Cmd: selWheelAction, Fn: wheeled},
 		{Cmd: sel("gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:"),
-			Fn: func(self objc.ID, _ objc.SEL, r, other objc.ID) bool { return other.Send(selView) == self }},
+			Fn: func(self objc.ID, _ objc.SEL, r, other objc.ID) bool {
+				if v := views[self]; v != nil && v.hand != nil && (r == v.hand.pan || other == v.hand.pan) {
+					return false
+				}
+				return other.Send(selView) == self
+			}},
 		// OnWheel takes scrolls before outer UIScrollViews, while an inner UIScrollView takes its own first.
 		{Cmd: sel("gestureRecognizerShouldBegin:"), Fn: wheelShouldBegin},
 		{Cmd: sel("gestureRecognizer:shouldBeRequiredToFailByGestureRecognizer:"), Fn: wheelHoldsBack},

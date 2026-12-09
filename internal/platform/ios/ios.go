@@ -2243,7 +2243,7 @@ func (s *surface) delete(v *view, kept bool) {
 	v.forgetContent()
 	forgetGate(v.pan)
 	if v.hand != nil {
-		v.hand.stopGlide()
+		v.hand.stopGlide(false)
 	}
 	v.layout.Release()
 	if v.image != nil {
