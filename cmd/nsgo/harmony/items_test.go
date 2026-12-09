@@ -72,7 +72,8 @@ var unsupportedEvents = map[string]string{
 		EventScreenHeader EventOverlayArea EventOverlayPlaced
 		EventMenu EventMenuClosed
 		EventBackStarted EventBackCancelled EventWindowClose
-		EventWindowHidden EventReopen EventOpenFiles`,
+		EventWindowHidden EventReopen EventOpenFiles
+		EventFullScreenError EventOrientationError`,
 	"notifications and input modality": `EventNotificationPress EventInputModality
 		EventWindowEnded`,
 	"system and desktop": `EventTray EventTrayVisible EventHotKey EventLaunchAtLogin EventSpeech
