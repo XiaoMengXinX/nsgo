@@ -279,7 +279,7 @@ func (e *Env) set(v Environment) {
 	if v.FontScale <= 0 {
 		v.FontScale = 1
 	}
-	if v.TypeScale <= 0 {
+	if v.TypeScale <= 0 || e.owner != nil && e.owner.rt.authoredFontSizes {
 		v.TypeScale = 1
 	}
 	if v.PixelRatio <= 0 {

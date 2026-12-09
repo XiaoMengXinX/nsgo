@@ -972,3 +972,44 @@ func TestEnvProbeAppliesPinAndUpdatesRaw(t *testing.T) {
 		t.Fatalf("after Repin, seenGPU = %v, want [false true]", seenGPU)
 	}
 }
+
+func TestAuthoredFontSizesIgnoresPlatformTypeScale(t *testing.T) {
+	p := &recorder{}
+	var seenFontScales []float32
+	e := Start(p, func(cx *core.Scope) core.Node {
+		cx.Effect(func() {
+			seenFontScales = append(seenFontScales, cx.Env().FontScale())
+		})
+		return core.Text{Content: "Aa", Style: core.Style{FontSize: 13}}
+	}, Options{
+		Size:              driver.Size{Width: 100, Height: 100},
+		Environment:       driver.Environment{OS: driver.OSAndroid, Idiom: driver.IdiomPhone, TypeScale: 17.0 / 13},
+		AuthoredFontSizes: true,
+	})
+	defer e.Close()
+	e.Sync()
+	lastFontSize := func() driver.Points {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		var size driver.Points
+		for _, b := range p.batches {
+			for _, it := range b.Items {
+				if it.Kind == driver.ItemText {
+					size = it.Text.Style.Font.Size
+				}
+			}
+		}
+		return size
+	}
+	if got := lastFontSize(); got != 13 {
+		t.Fatalf("initial font size = %v, want authored 13", got)
+	}
+	e.SetEnvironment(driver.Environment{OS: driver.OSAndroid, Idiom: driver.IdiomPhone, TypeScale: 17.0 / 13, FontScale: 2})
+	e.Sync()
+	if got := lastFontSize(); got != 26 {
+		t.Fatalf("scaled font size = %v, want 26 (authored 13 * FontScale 2)", got)
+	}
+	if len(seenFontScales) != 2 || seenFontScales[0] != 1 || seenFontScales[1] != 2 {
+		t.Fatalf("FontScale = %v, want [1 2]", seenFontScales)
+	}
+}

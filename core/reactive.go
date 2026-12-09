@@ -142,6 +142,8 @@ type RootOptions struct {
 	// Tray is set where the platform supports app-level tray icons without
 	// opening additional windows.
 	Tray bool
+	// AuthoredFontSizes uses the app's own font sizes as the baseline instead of scaling text by Environment.TypeScale (nsgo.UseAuthoredFontSizes).
+	AuthoredFontSizes bool
 }
 
 // NewRoot returns the root scope of a new graph.
@@ -151,7 +153,7 @@ func NewRoot(opts RootOptions) *Scope {
 	}
 	rt := &runtime{graphOwner: newGraphOwner(opts.CheckCommits), post: opts.Post, clock: opts.Clock, report: opts.Report, checkCommits: opts.CheckCommits,
 		store: opts.Storage, secrets: opts.Secrets, readAsset: opts.ReadAsset, gameServices: opts.GameServices, cloud: opts.Cloud, dataDir: opts.DataDir, cacheDir: opts.CacheDir, logsDir: opts.LogsDir, userDir: opts.UserDir,
-		requestFrame: opts.RequestFrame, requestSurfaceFrame: opts.RequestSurfaceFrame, setFrameRate: opts.SetFrameRate, windows: opts.Windows, platformMain: opts.PlatformMain, takesHotKeys: opts.HotKeys, tray: opts.Tray, networkWatcher: opts.NetworkWatcher, envProbe: opts.EnvProbe}
+		requestFrame: opts.RequestFrame, requestSurfaceFrame: opts.RequestSurfaceFrame, setFrameRate: opts.SetFrameRate, windows: opts.Windows, platformMain: opts.PlatformMain, takesHotKeys: opts.HotKeys, tray: opts.Tray, authoredFontSizes: opts.AuthoredFontSizes, networkWatcher: opts.NetworkWatcher, envProbe: opts.EnvProbe}
 	rt.root = &Scope{rt: rt}
 	if devtools.Enabled {
 		rt.dev = newDevState()
@@ -168,20 +170,21 @@ const maxRuns = 1_000_000
 type runtime struct {
 	graphOwner
 	causalState
-	workObserved   bool
-	activeWork     *workObserver
-	automation     automationToolRegistry
-	aborted        bool // fault recovery must never schedule another computation
-	checkCommits   bool
-	classCache     parseCache[classSource, *classList]
-	templates      parseCache[GridTracks, *gridTemplate]
-	reported       parseCache[string, bool]
-	styles         styleIntern
-	layoutStyles   layoutStyleIntern
-	viewStyles     parseCache[driver.ViewStyle, *driver.ViewStyle]
-	textFieldCache parseCache[textFields, *textFields]
-	iconDrawings   parseCache[iconDrawingKey, *driver.Drawing]
-	tokenSets      uint64 // the host token sets given so far, which number them
+	workObserved      bool
+	activeWork        *workObserver
+	automation        automationToolRegistry
+	aborted           bool // fault recovery must never schedule another computation
+	checkCommits      bool
+	authoredFontSizes bool
+	classCache        parseCache[classSource, *classList]
+	templates         parseCache[GridTracks, *gridTemplate]
+	reported          parseCache[string, bool]
+	styles            styleIntern
+	layoutStyles      layoutStyleIntern
+	viewStyles        parseCache[driver.ViewStyle, *driver.ViewStyle]
+	textFieldCache    parseCache[textFields, *textFields]
+	iconDrawings      parseCache[iconDrawingKey, *driver.Drawing]
+	tokenSets         uint64 // the host token sets given so far, which number them
 
 	owner      *Scope       // the owner of what running code creates
 	observer   *computation // the computation reads subscribe

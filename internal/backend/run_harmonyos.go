@@ -12,5 +12,5 @@ import (
 // WebAssembly in the host's Web view, and the ArkTS render layer draws
 // what it mounts (docs/architecture/harmonyos.md).
 func run(root engine.App, app func(*core.Scope), o Options) {
-	harmonyos.Run(rootOf(root, app), harmonyos.Options{ID: id, Appearance: o.Appearance, Perf: o.Monitor})
+	harmonyos.Run(rootOf(root, app), harmonyos.Options{ID: id, Appearance: o.Appearance, AuthoredFontSizes: o.AuthoredFontSizes, Perf: o.Monitor})
 }

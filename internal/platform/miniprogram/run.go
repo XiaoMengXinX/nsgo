@@ -33,7 +33,7 @@ func Run(app engine.App, opts Options) {
 	}
 	updater := s.initUpdates(opts)
 	s.engine = engine.Start(s, app, engine.Options{
-		Size: size, Environment: s.env, Appearance: opts.Appearance,
+		Size: size, Environment: s.env, Appearance: opts.Appearance, AuthoredFontSizes: opts.AuthoredFontSizes,
 		Updater:   updater,
 		Storage:   engine.NewStorage(&storage{api: s.api, prefix: "nsgo:" + id + ":"}),
 		Secrets:   s.secretsStore(),

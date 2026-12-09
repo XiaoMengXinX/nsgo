@@ -306,6 +306,8 @@ type Options struct {
 	Fonts []string
 	// Appearance is the appearance the app starts in.
 	Appearance driver.Appearance
+	// AuthoredFontSizes uses the app's own font sizes as the baseline instead of scaling text by a platform's TypeScale (nsgo.UseAuthoredFontSizes).
+	AuthoredFontSizes bool
 	// Perf shows the performance monitor (--nsgo-fps).
 	Perf bool
 	// Updates is how the app updates (updates.go).
@@ -739,8 +741,8 @@ func (s *surface) startEngine(app engine.App, size driver.Size, g driver.Geometr
 	s.envMu.Lock()
 	initialEnv := s.env
 	s.envMu.Unlock()
-	eopts := engine.Options{Updater: updateConfig.State(false), Size: size, Geometry: g, Environment: initialEnv, Appearance: opts.Appearance, Host: s.hostOptions(),
-		Secrets: keystore{s}, ReadAsset: s.readAsset}
+	eopts := engine.Options{Updater: updateConfig.State(false), Size: size, Geometry: g, Environment: initialEnv, Appearance: opts.Appearance,
+		AuthoredFontSizes: opts.AuthoredFontSizes, Host: s.hostOptions(), Secrets: keystore{s}, ReadAsset: s.readAsset}
 	eopts.SetDirs(engine.AppDirs(""))
 	if test != nil {
 		eopts.UseTest(test.options, &test.pin)

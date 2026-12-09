@@ -233,6 +233,8 @@ type Options struct {
 	// Appearance is the appearance the app starts in, forced as
 	// Scope.SetAppearance forces it; the system's by default.
 	Appearance driver.Appearance
+	// AuthoredFontSizes uses the app's own font sizes as the baseline instead of scaling text by Environment.TypeScale (core.RootOptions.AuthoredFontSizes).
+	AuthoredFontSizes bool
 	// Host is what an embedding host gives the view the app runs in.
 	Host HostOptions
 	// Windows, set where the platform opens windows, are the main
@@ -373,16 +375,17 @@ type Engine struct {
 
 // runner is what an app's surfaces share.
 type runner struct {
-	mu      sync.Mutex
-	event   func(uint32, driver.Event)
-	pin     func(driver.Environment) driver.Environment
-	raw     driver.Environment // the first surface's last, before pinning
-	host    HostEnvironment
-	queue   []message
-	stopped bool // protected by mu; stopped engines reject new messages
-	wake    chan struct{}
-	done    chan struct{}
-	exited  chan struct{}
+	mu                sync.Mutex
+	event             func(uint32, driver.Event)
+	pin               func(driver.Environment) driver.Environment
+	authoredFontSizes bool
+	raw               driver.Environment // the first surface's last, before pinning
+	host              HostEnvironment
+	queue             []message
+	stopped           bool // protected by mu; stopped engines reject new messages
+	wake              chan struct{}
+	done              chan struct{}
+	exited            chan struct{}
 	// quitted is closed once the OnQuit handlers returned.
 	quitted chan struct{}
 	once    sync.Once
@@ -440,12 +443,13 @@ var Trace func(b *driver.MountBatch, took time.Duration)
 // Start runs app on a new goroutine, its first surface on p.
 func Start(p Platform, app App, opts Options) *Engine {
 	e := &Engine{runner: &runner{
-		wake:    make(chan struct{}, 1),
-		done:    make(chan struct{}),
-		exited:  make(chan struct{}),
-		quitted: make(chan struct{}),
-		event:   opts.Event,
-		pin:     opts.Pin,
+		wake:              make(chan struct{}, 1),
+		done:              make(chan struct{}),
+		exited:            make(chan struct{}),
+		quitted:           make(chan struct{}),
+		event:             opts.Event,
+		pin:               opts.Pin,
+		authoredFontSizes: opts.AuthoredFontSizes,
 	}}
 	var tokens Tokens
 	if hs := opts.Host.Settings; hs != nil {
@@ -589,18 +593,19 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 				setPreferredFrameRate(s.p, driver.FrameRateRange(rate))
 			}
 		},
-		Storage:      opts.Storage,
-		Secrets:      opts.Secrets,
-		ReadAsset:    opts.ReadAsset,
-		DataDir:      opts.DataDir,
-		CacheDir:     opts.CacheDir,
-		LogsDir:      opts.LogsDir,
-		UserDir:      opts.UserDir,
-		Host:         opts.Host.Channel,
-		Windows:      opts.Windows,
-		PlatformMain: opts.PlatformMain,
-		HotKeys:      opts.HotKeys,
-		Tray:         opts.Tray,
+		Storage:           opts.Storage,
+		Secrets:           opts.Secrets,
+		ReadAsset:         opts.ReadAsset,
+		DataDir:           opts.DataDir,
+		CacheDir:          opts.CacheDir,
+		LogsDir:           opts.LogsDir,
+		UserDir:           opts.UserDir,
+		Host:              opts.Host.Channel,
+		Windows:           opts.Windows,
+		PlatformMain:      opts.PlatformMain,
+		HotKeys:           opts.HotKeys,
+		Tray:              opts.Tray,
+		AuthoredFontSizes: opts.AuthoredFontSizes,
 		Updater: core.UpdaterState{Managed: core.UpdaterManaged(opts.Updater.Managed), Store: opts.Updater.Store,
 			NativePreferences: opts.Updater.NativePreferences, AutomaticChecks: opts.Updater.AutomaticChecks,
 			AutomaticDownloads: opts.Updater.AutomaticDownloads, Channel: opts.Updater.Channel, Available: opts.Updater.Available, Notes: opts.Updater.Notes,
@@ -1249,6 +1254,9 @@ func (e *Engine) effective(env driver.Environment) driver.Environment {
 	e.mu.Unlock()
 	if e.pin != nil {
 		env = e.pin(env)
+	}
+	if e.authoredFontSizes {
+		env.TypeScale = 1
 	}
 	return env
 }

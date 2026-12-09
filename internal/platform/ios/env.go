@@ -43,3 +43,11 @@ func applyCapabilities(env *driver.Environment, idiom driver.Idiom, c capabiliti
 	env.NotificationSound = !tv && c.notifications
 	env.CustomCursor = false
 }
+
+// typeScaleForIdiom maps the components' 13-point body to the iPhone's 17-point body unless the app opted into its own authored font sizes; iPad and Apple TV always use 1.
+func typeScaleForIdiom(idiom driver.Idiom, authoredFontSizes bool) float32 {
+	if idiom == driver.IdiomPhone && !authoredFontSizes {
+		return 17.0 / 13
+	}
+	return 1
+}

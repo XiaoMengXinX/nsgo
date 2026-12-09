@@ -29,3 +29,29 @@ func TestTypeScaleDrawsTextAtThePlatformsBodySize(t *testing.T) {
 		t.Fatalf("font size = %v, want 13 once the platform sets no type scale", got)
 	}
 }
+
+func TestAuthoredFontSizesKeepsAppBaselineAndHonorsFontScale(t *testing.T) {
+	var scales []float32
+	root := testRoot(RootOptions{AuthoredFontSizes: true})
+	tree := NewTree(root, ApproxTextEngine{})
+	tree.Resize(Size{Width: 100, Height: 100}, Geometry{})
+	tree.Mount(func(cx *Scope) Node {
+		cx.Effect(func() { scales = append(scales, cx.Env().FontScale()) })
+		return Text{Content: "Aa", Style: Style{FontSize: 13}, TestID: "text"}
+	})
+	h := &host{t: t, root: root, tree: tree}
+	h.commit()
+	h.tree.SetEnvironment(Environment{TypeScale: 17.0 / 13})
+	h.commit()
+	if got := h.find("text").text.text.Style.Font.Size; got != 13 {
+		t.Fatalf("font size = %v, want authored 13", got)
+	}
+	h.tree.SetEnvironment(Environment{TypeScale: 17.0 / 13, FontScale: 2})
+	h.commit()
+	if got := h.find("text").text.text.Style.Font.Size; got != 26 {
+		t.Fatalf("font size = %v, want 26 (authored 13 * FontScale 2)", got)
+	}
+	if len(scales) != 2 || scales[0] != 1 || scales[1] != 2 {
+		t.Fatalf("FontScale went %v, want [1 2]", scales)
+	}
+}

@@ -204,7 +204,8 @@ type surface struct {
 	// file, kept while it shows.
 	opening objc.ID
 	// appearance is the one the app forces, or the system's.
-	appearance        driver.Appearance
+	appearance driver.Appearance
+	// authoredFontSizes keeps the app's own font sizes as the iPhone baseline (Options.AuthoredFontSizes).
 	authoredFontSizes bool
 	// rtl is the app's direction (driver.ItemDirection), which its
 	// navigation slides and swipes back in and its UIKit views lay out in
@@ -541,7 +542,8 @@ type Options struct {
 	// the first view.
 	Fonts []string
 	// Appearance is the appearance the app starts in.
-	Appearance        driver.Appearance
+	Appearance driver.Appearance
+	// AuthoredFontSizes uses the app's own font sizes as the baseline on iPhone instead of scaling 13-point body text to 17 points (nsgo.UseAuthoredFontSizes).
 	AuthoredFontSizes bool
 	// Perf shows the performance monitor over the app (perf.go).
 	Perf bool
@@ -788,16 +790,17 @@ var sceneReady chan struct{}
 func (s *surface) startEngine(test *testOpen) {
 	bounds := objc.Send[apple.CGRect](s.native, selBounds)
 	opts := engine.Options{
-		ReadAsset:      imageload.ReadAsset,
-		Updater:        updateConfig.State(true),
-		Size:           driver.Size{Width: driver.Points(bounds.Size.Width), Height: driver.Points(bounds.Size.Height)},
-		Environment:    s.env,
-		NetworkWatcher: apple.NetworkWatcher{},
-		EnvProbe:       iosEnvProbe{},
-		Thread:         apple.RaiseThread,
-		Appearance:     s.appearance,
-		Host:           s.host,
-		Secrets:        apple.Keychain{},
+		ReadAsset:         imageload.ReadAsset,
+		Updater:           updateConfig.State(true),
+		Size:              driver.Size{Width: driver.Points(bounds.Size.Width), Height: driver.Points(bounds.Size.Height)},
+		Environment:       s.env,
+		NetworkWatcher:    apple.NetworkWatcher{},
+		EnvProbe:          iosEnvProbe{},
+		Thread:            apple.RaiseThread,
+		Appearance:        s.appearance,
+		AuthoredFontSizes: s.authoredFontSizes,
+		Host:              s.host,
+		Secrets:           apple.Keychain{},
 	}
 	opts.SetDirs(appDirs(s.id, s.host.DataDir))
 	s.test = test
@@ -2922,10 +2925,7 @@ func scrolled(self objc.ID, _ objc.SEL, _ objc.ID) {
 // motionReduced uses a test's pinned preference for the renderer too; the system's environment is kept intact for future preference changes.
 func (s *surface) motionReduced() bool { return driver.Pinned(s.env, s.envPin).ReduceMotion }
 
-// typeScale maps the components' 13-point body to the iPhone's 17-point body.
+// typeScale maps the components' 13-point body to the iPhone's 17-point body unless AuthoredFontSizes is set.
 func (s *surface) typeScale(idiom driver.Idiom) float32 {
-	if idiom == driver.IdiomPhone && !s.authoredFontSizes {
-		return 17.0 / 13
-	}
-	return 1
+	return typeScaleForIdiom(idiom, s.authoredFontSizes)
 }

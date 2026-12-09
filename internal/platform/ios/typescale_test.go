@@ -17,4 +17,12 @@ func TestTypeScaleUsesAuthoredFontSizes(t *testing.T) {
 	if got := authored.typeScale(driver.IdiomPhone); got != 1 {
 		t.Errorf("authored iPhone type scale = %v, want 1", got)
 	}
+	for _, idiom := range []driver.Idiom{driver.IdiomTablet, driver.IdiomMac, driver.IdiomTV} {
+		if got := standard.typeScale(idiom); got != 1 {
+			t.Errorf("default %v type scale = %v, want 1", idiom, got)
+		}
+		if got := authored.typeScale(idiom); got != 1 {
+			t.Errorf("authored %v type scale = %v, want 1", idiom, got)
+		}
+	}
 }

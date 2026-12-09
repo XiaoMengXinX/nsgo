@@ -15,17 +15,18 @@ func init() { simulates = true }
 
 func webOptions(o Options) web.Options {
 	return web.Options{
-		Name:         name,
-		UpdateConfig: web.ReleaseConfig(),
-		ID:           id,
-		Storage:      os.Getenv("NSGO_WEB_STORAGE"),
-		Components:   o.Components,
-		Fonts:        o.Fonts,
-		Appearance:   o.Appearance,
-		Mount:        os.Getenv("NSGO_MOUNT"),
-		Host:         os.Getenv("NSGO_HOST"),
-		OS:           o.Simulate,
-		Perf:         o.Monitor,
+		Name:              name,
+		UpdateConfig:      web.ReleaseConfig(),
+		ID:                id,
+		Storage:           os.Getenv("NSGO_WEB_STORAGE"),
+		Components:        o.Components,
+		Fonts:             o.Fonts,
+		Appearance:        o.Appearance,
+		AuthoredFontSizes: o.AuthoredFontSizes,
+		Mount:             os.Getenv("NSGO_MOUNT"),
+		Host:              os.Getenv("NSGO_HOST"),
+		OS:                o.Simulate,
+		Perf:              o.Monitor,
 	}
 }
 
