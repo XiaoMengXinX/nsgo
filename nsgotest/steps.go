@@ -816,7 +816,7 @@ func (v *View) caret() (driver.Point, driver.Size) {
 
 // Paste pastes into the field selector names as the user would: the
 // field hears it with OnPaste, then, unless its PasteBehavior is
-// PasteReport, the text goes in at its end.
+// PasteReport, the text replaces its selection.
 func (a *App) Paste(selector string, p driver.PasteEvent) {
 	a.t.Helper()
 	v := a.inputStep(selector, "paste")
@@ -828,7 +828,7 @@ func (a *App) Paste(selector string, p driver.PasteEvent) {
 		if !v.Input.Multiline {
 			text = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(text)
 		}
-		a.edit(v, driver.ClipUTF16(v.Text+text, v.Input.MaxLength))
+		a.insert(v, text)
 	}
 	a.done()
 }
