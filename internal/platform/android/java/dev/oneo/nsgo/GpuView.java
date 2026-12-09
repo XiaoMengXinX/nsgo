@@ -2225,7 +2225,7 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
                 GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0);
 
                 TextureObj created = new TextureObj(glId, GLES30.GL_TEXTURE_2D, w, h, 1, mips, 1,
-                        format, internalFmt, pixFmt, pixType, bpp, false, false);
+                        format, internalFmt, pixFmt, pixType, bpp, false, false, false);
                 TextureObj prev = textures.put(texId, created);
                 if (prev != null) deleteTextureObj(prev);
 

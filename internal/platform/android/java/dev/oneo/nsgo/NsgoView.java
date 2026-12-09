@@ -7689,9 +7689,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         private View resolveScrollTarget() {
             if (node == null || node.scrollTarget == 0) return null;
             Node target = nodes.get(node.scrollTarget);
-            if (target == null || target.view == null || target.view == this) return null;
-            if (target.view instanceof Scrolling.VScroll || target.view instanceof Scrolling.HScroll) {
-                return target.view;
+            if (target == null || target.scroller == null || !target.scroller.isAttachedToWindow()) return null;
+            if (target.scroller instanceof Scrolling.VScroll || target.scroller instanceof Scrolling.HScroll) {
+                return target.scroller;
             }
             return null;
         }
