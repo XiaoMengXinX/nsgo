@@ -2139,6 +2139,7 @@ func (s *surface) mount(b *driver.MountBatch) {
 				s.placeTrack(c)
 			}
 		case driver.ItemFocus:
+			s.dom.flush()
 			if v.kind == driver.KindInput {
 				v.inner.Call("focus")
 			} else if v.viewProps().FocusStop(v.events) {

@@ -482,6 +482,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     // The input accessory bar: the input with focus, and the accessory
     // node shown above the keyboard.
     private Node focusedInput, accessoryShown;
+    // Deferred ITEM_FOCUS waiting for pending layout so enclosing ScrollViews
+    // bring the view's new frame into view rather than its stale pre-layout rect.
+    private View pendingFocusView;
+    private ViewTreeObserver.OnGlobalLayoutListener pendingFocusListener;
 
     /** The channel to the embedding app, and its settings over the system's: the first view's. */
     private final Host host;
@@ -928,6 +932,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         foldsPending = false;
         removeCallbacks(hoverRefresh);
         hoverRefreshPending = false;
+        cancelPendingFocus();
         mouse.reset();
         detachHiddenHost();
         super.onDetachedFromWindow();
@@ -4001,10 +4006,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 break;
             }
             case Protocol.ITEM_REMOVE:
+                if (pendingFocusView == n.view) cancelPendingFocus();
                 detach(n.view);
                 if (!backdropNodes.isEmpty()) updateBackdropAncestors();
                 break;
             case Protocol.ITEM_DELETE:
+                if (pendingFocusView == n.view) cancelPendingFocus();
                 if (n.effect != null) endShaderEffect(n);
                 // Dropping the node drops its views, its text layout and its
                 // bitmaps. A view inside one fading out goes with it.
@@ -4122,15 +4129,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 break;
             }
             case Protocol.ITEM_FOCUS:
-                if (n != null && n.field != null && n.field.requestFocus()) {
-                    EditText field = n.field;
-                    field.post(() -> ime.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT));
-                } else if (n != null && focusStop(n) && inFocusScope(n.view)) {
-                    n.view.setFocusableInTouchMode(true);
-                    if (!n.view.requestFocus()) n.view.setFocusableInTouchMode(false);
-                }
+                focusNode(n);
                 break;
             case Protocol.ITEM_BLUR:
+                if (n != null && pendingFocusView == n.view) cancelPendingFocus();
                 if (n != null && n.field != null && n.field.hasFocus()) {
                     blurInput(n.field);
                 } else if (n != null && n.view.hasFocus()) {
@@ -4159,6 +4161,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 alert(in);
                 break;
             case Protocol.ITEM_DISMISS_KEYBOARD: {
+                cancelPendingFocus();
                 View focused = findFocus();
                 if (focused != null) {
                     blurInput(focused);
@@ -5468,6 +5471,67 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 r.run();
             }
         });
+    }
+
+    /** Whether view or an ancestor inside this surface has a pending layout pass. */
+    private boolean needsLayout(View view) {
+        if (!view.isLaidOut() || view.isLayoutRequested()) return true;
+        for (ViewParent p = view.getParent(); p instanceof View; p = p.getParent()) {
+            if (((View) p).isLayoutRequested()) return true;
+            if (p == this) break;
+        }
+        return false;
+    }
+
+    private void cancelPendingFocus() {
+        if (pendingFocusListener != null) {
+            ViewTreeObserver vto = getViewTreeObserver();
+            if (vto.isAlive()) vto.removeOnGlobalLayoutListener(pendingFocusListener);
+        }
+        pendingFocusView = null;
+        pendingFocusListener = null;
+    }
+
+    /**
+     * Focuses n once any pending layout affecting it has run, so an enclosing
+     * ScrollView brings its new frame into view rather than jumping back to
+     * where it stood before a same-batch ITEM_FRAME moved it.
+     */
+    private void focusNode(Node n) {
+        cancelPendingFocus();
+        if (n == null) return;
+        if (n.view.isShown() && needsLayout(n.view)) {
+            View target = n.view;
+            ViewTreeObserver.OnGlobalLayoutListener listener = new ViewTreeObserver.OnGlobalLayoutListener() {
+                @Override
+                public void onGlobalLayout() {
+                    if (pendingFocusListener != this) {
+                        ViewTreeObserver vto = NsgoView.this.getViewTreeObserver();
+                        if (vto.isAlive()) vto.removeOnGlobalLayoutListener(this);
+                        return;
+                    }
+                    cancelPendingFocus();
+                    if (!n.view.isShown()) return;
+                    applyFocus(n);
+                }
+            };
+            pendingFocusView = target;
+            pendingFocusListener = listener;
+            getViewTreeObserver().addOnGlobalLayoutListener(listener);
+            return;
+        }
+        applyFocus(n);
+    }
+
+    private void applyFocus(Node n) {
+        if (n == null || nodes.get(n.id) != n) return;
+        if (n.field != null && n.field.requestFocus()) {
+            EditText field = n.field;
+            field.post(() -> ime.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT));
+        } else if (focusStop(n) && inFocusScope(n.view)) {
+            n.view.setFocusableInTouchMode(true);
+            if (!n.view.requestFocus()) n.view.setFocusableInTouchMode(false);
+        }
     }
 
     private ClipboardManager clipboard() {

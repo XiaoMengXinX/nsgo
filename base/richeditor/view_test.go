@@ -519,3 +519,40 @@ func TestViewKeepsSinkThroughChangesThatLeaveItsText(t *testing.T) {
 		t.Fatalf("doc text = %q", got)
 	}
 }
+
+func TestViewFocusesConfinedEditorOnPress(t *testing.T) {
+	const target = "Target paragraph"
+	s := session(t, "First paragraph\n\n"+target+"\n")
+	var ref richeditor.Ref
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return core.View{Style: core.Style{Width: core.Pt(500), Height: core.Pt(300)}, Children: []core.Node{
+			core.Func(func(cx *core.Scope) core.Node {
+				cx.Confine()
+				return richeditor.View{Editor: s, Ref: &ref, TestID: "rich", Label: "Doc",
+					Style: core.Style{Width: core.Pt(500), Height: core.Pt(300)}}
+			}),
+		}}
+	}, desktop())
+	app.Settle()
+
+	// Without user activation, a confined editor cannot take focus on its own.
+	app.Post(func() { ref.Focus() })
+	app.Settle()
+	if app.Find("role:textbox").Focused {
+		t.Fatal("programmatic Focus focused a confined editor without user activation")
+	}
+
+	app.Press("text:" + target)
+	if !app.Find("role:textbox").Focused {
+		t.Fatal("first press did not focus confined editor")
+	}
+	pos := s.State().Selection.FromPos()
+	if got := pos.Parent().TextContent(); got != target {
+		t.Fatalf("caret landed in %q, want %q", got, target)
+	}
+	want := target[:pos.ParentOffset] + "a" + target[pos.ParentOffset:]
+	app.Type("role:textbox", "a")
+	if got := s.State().Selection.FromPos().Parent().TextContent(); got != want {
+		t.Fatalf("typing after first press left %q, want %q", got, want)
+	}
+}

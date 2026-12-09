@@ -537,3 +537,95 @@ func TestTouchLongPressKeepsItsWordWhileTheContentMovesUnderIt(t *testing.T) {
 		t.Fatalf("lift selected %q, want bravo", got)
 	}
 }
+
+func TestTouchConfinedEditorFocusesOnTapAndLongPress(t *testing.T) {
+	confined := func(s *richeditor.Session, ref *richeditor.Ref) func(*core.Scope) core.Node {
+		return func(cx *core.Scope) core.Node {
+			return core.View{Style: core.Style{Width: core.Pt(500), Height: core.Pt(300)}, Children: []core.Node{
+				core.Func(func(cx *core.Scope) core.Node {
+					cx.Confine()
+					return richeditor.View{Editor: s, Ref: ref, TestID: "rich", Label: "Doc",
+						Style: core.Style{Width: core.Pt(500), Height: core.Pt(300)}}
+				}),
+			}}
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		os   core.OS
+	}{
+		{"iOS", core.OSIOS},
+		{"Android", core.OSAndroid},
+	} {
+		t.Run(tc.name+"/tap", func(t *testing.T) {
+			s := session(t, "quick brown fox\n")
+			var ref richeditor.Ref
+			app := nsgotest.Start(t, confined(s, &ref), phone(tc.os))
+			app.Settle()
+
+			app.Post(func() { ref.Focus() })
+			app.Settle()
+			if app.Find("role:textbox").Focused {
+				t.Fatal("programmatic Focus focused a confined editor without user activation")
+			}
+
+			pt := contentPoint(t, app, s, 9)
+			app.PressAt("id:rich-editor-content", pt)
+			if !app.Find("role:textbox").Focused {
+				t.Fatal("first tap did not focus confined editor")
+			}
+			if !s.State().Selection.Empty() || s.State().Selection.Head() != 9 {
+				t.Fatalf("selection %+v, want caret at 9", s.State().Selection)
+			}
+		})
+
+		t.Run(tc.name+"/longPressWord", func(t *testing.T) {
+			s := session(t, "quick brown fox\n")
+			var ref richeditor.Ref
+			app := nsgotest.Start(t, confined(s, &ref), phone(tc.os))
+			app.Settle()
+
+			app.Post(func() { ref.Focus() })
+			app.Settle()
+			if app.Find("role:textbox").Focused {
+				t.Fatal("programmatic Focus focused a confined editor without user activation")
+			}
+
+			pt := contentPoint(t, app, s, 9)
+			app.LongPressAt("id:rich-editor-content", pt)
+			if !app.Find("role:textbox").Focused {
+				t.Fatal("first long press did not focus confined editor")
+			}
+			if got := selected(s); got != "brown" {
+				t.Fatalf("long press selected %q, want brown", got)
+			}
+			if app.EditMenu == nil {
+				t.Fatal("long press did not open edit menu")
+			}
+		})
+
+		t.Run(tc.name+"/longPressBlank", func(t *testing.T) {
+			s := session(t, "quick brown fox\n")
+			var ref richeditor.Ref
+			app := nsgotest.Start(t, confined(s, &ref), phone(tc.os))
+			app.Settle()
+
+			app.Post(func() { ref.Focus() })
+			app.Settle()
+			if app.Find("role:textbox").Focused {
+				t.Fatal("programmatic Focus focused a confined editor without user activation")
+			}
+
+			pt := contentPoint(t, app, s, 9)
+			blankPt := core.Point{X: 450, Y: pt.Y}
+			app.LongPressAt("id:rich-editor-content", blankPt)
+			if !app.Find("role:textbox").Focused {
+				t.Fatal("blank-space long press did not focus confined editor")
+			}
+			if !s.State().Selection.Empty() {
+				t.Fatalf("blank-space long press selected %q, want caret", selected(s))
+			}
+		})
+	}
+}

@@ -284,6 +284,9 @@ func (v *rv) tap(pt, page core.Point, mods core.Modifiers, clicks int) {
 
 // longPress selects the word (or selectable leaf) under the finger, or places the caret on blank space, arms a word-by-word sweep, and opens the edit menu on lift.
 func (v *rv) longPress(pt, page core.Point) {
+	// Focus is applied after layout. Queue it during the long press, while
+	// user activation still lets a confined editor take focus.
+	defer v.sinkRef.Focus()
 	v.forgetTap()
 	v.touch.pressPage = page
 	x, y := float64(pt.X), float64(pt.Y)
@@ -298,7 +301,6 @@ func (v *rv) longPress(pt, page core.Point) {
 	} else {
 		pos, ok := v.PosAtCoords(x, y)
 		if !ok {
-			v.focusAtSelection()
 			return
 		}
 		if a, z, ok := v.wordUnder(pt, pos); ok {
@@ -327,16 +329,6 @@ func (v *rv) longPress(pt, page core.Point) {
 		v.touch.hasRange = false
 	}
 	v.bumpTouch()
-	v.focusAtSelection()
-}
-
-// focusAtSelection gives the sink the focus once it stands at the selection a press just made. The platform brings a newly focused input into view: focused where the caret was, a scroll view around the editor would jump there.
-func (v *rv) focusAtSelection() {
-	if v.focused.GetUntracked() {
-		v.sinkRef.Focus()
-		return
-	}
-	v.cx.Post(v.sinkRef.Focus)
 }
 
 // wordUnder returns the word (or inline leaf) at pos when pt lands on it, rejecting whitespace and blank space past a line's end.
