@@ -59,7 +59,7 @@ row.Reveal(core.RevealOptions{Vertical: core.ScrollAlignCenter, Animated: true})
 
 `AnchorContent` keeps the reader's place when content is added above, as when older chat messages load.
 
-To let scrolls that start over a floating sibling view (such as an overlay bar with buttons) scroll a `core.Scroll` or `core.List` behind it while keeping presses on the overlay working, set `ScrollTarget` on the `core.View` to return the scroll view's `*core.Ref`. Supported on macOS, Windows, Linux and Android.
+To let scrolls that start over a floating sibling view (such as an overlay bar with buttons) scroll a `core.Scroll` or `core.List` behind it while keeping presses on the overlay working, set `ScrollTarget` on the `core.View` to return the scroll view's `*core.Ref`. Supported on macOS, Windows, Linux and Android, and for vertical touch drags on iOS. Read the current target from a signal if the overlay serves multiple lists.
 
 ## Edges
 

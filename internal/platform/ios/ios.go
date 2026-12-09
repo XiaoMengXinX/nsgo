@@ -114,6 +114,7 @@ type view struct {
 	// scrolls and notches are its scroll-only pans while it takes the
 	// wheel: a trackpad's two fingers and a mouse wheel's turns.
 	scrolls, notches objc.ID
+	hand             *handScroll // its hand off to its ScrollTarget
 
 	// A text's content, spans and selection, whether a view is an area,
 	// and the long press that selects in it.
@@ -423,6 +424,7 @@ func loadUIKit() {
 	common = append(common, accessMethods()...)
 	common = append(common, focusMethods()...)
 	common = append(common, gestureMethods()...)
+	common = append(common, handScrollMethods()...)
 	common = append(common, navMethods()...)
 	registerGestures()
 	registerTouches()
@@ -1940,6 +1942,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 			}
 		case driver.ItemViewProps:
 			v.setProps(it.ViewProps)
+			v.setScrollTarget(it.ViewProps.ScrollTarget)
 			p := it.ViewProps
 			if isTopmostCaptureProps(*v.viewProps()) {
 				if !slices.Contains(s.topmostCaptures, v) {
@@ -2239,6 +2242,9 @@ func (s *surface) delete(v *view, kept bool) {
 	apple.ForgetDecor(layer)
 	v.forgetContent()
 	forgetGate(v.pan)
+	if v.hand != nil {
+		v.hand.stopGlide()
+	}
 	v.layout.Release()
 	if v.image != nil {
 		v.image.Close()

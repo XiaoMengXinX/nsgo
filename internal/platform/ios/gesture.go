@@ -192,6 +192,9 @@ func gestureMethods() []objc.MethodDef {
 // inside a descendant UIScrollView, which takes its own scrolls first.
 func wheelShouldBegin(self objc.ID, _ objc.SEL, r objc.ID) bool {
 	v := views[self]
+	if v != nil && v.hand != nil && r == v.hand.pan {
+		return handShouldBegin(v, r)
+	}
 	if v == nil || (r != v.scrolls && r != v.notches) {
 		return true
 	}

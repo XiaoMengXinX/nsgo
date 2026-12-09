@@ -96,10 +96,10 @@ type View struct {
 	FollowTransition *LayoutTransition
 	// ScrollTarget, when set, names the scroll view that scrolls over this
 	// view go to: a desktop's wheel and touchpad over the view go to it, and a
-	// drag on a touch screen that starts on the view and goes along the scroll
-	// view's axis drags it, with the platform's own feel and glide. Views
-	// inside that take the drag, such as a scroll view across it, keep it.
-	// It is read at each commit, so it may name the scroll view shown now.
+	// drag on Android that starts on the view and goes along the target's
+	// axis drags it. On iOS, vertical drags move vertical targets with bounce
+	// and glide. Views inside that take the drag keep it. The function is
+	// reactive, so it may name the scroll view shown now.
 	ScrollTarget func() *Ref
 	// MatchID makes the view one with a view of the same ID that the
 	// commit inserting it removes, as SwiftUI's matchedGeometryEffect and

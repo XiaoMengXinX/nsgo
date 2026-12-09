@@ -3,6 +3,8 @@
 package ios
 
 import (
+	"math"
+
 	"github.com/ebitengine/purego/objc"
 
 	"github.com/nsgo-dev/nsgo/internal/platform/apple"
@@ -87,6 +89,13 @@ func scrollPanYields(s, r objc.ID, horizontalOnly bool) bool {
 	d := objc.Send[apple.CGPoint](r, selTranslation, s)
 	if d == (apple.CGPoint{}) {
 		d = objc.Send[apple.CGPoint](r, selVelocity, s)
+	}
+	if math.Abs(d.Y) > math.Abs(d.X) && !canScroll(s, false, d.Y) {
+		for parent := s.Send(selSuperview); parent != 0; parent = parent.Send(selSuperview) {
+			if overlay := views[parent]; overlay != nil && overlay.hand != nil && overlay.scrollTarget() != nil {
+				return true
+			}
+		}
 	}
 	return panYieldsToAncestor(d.X, d.Y, horizontalOnly, func(horizontal bool, delta float64) bool {
 		return canScroll(s, horizontal, delta)
