@@ -2,8 +2,10 @@ package android
 
 import (
 	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -13,6 +15,50 @@ func TestZoomScrollBrakingTouch(t *testing.T) {
 
 func TestScrollKeyboardTaps(t *testing.T) {
 	runScrollCheck(t, "ScrollKeyboardCheck")
+}
+
+func TestNestedScrollBeforePan(t *testing.T) {
+	runScrollCheck(t, "NestedScrollCheck")
+}
+
+// TestNsgoViewInnerScrollsUsesMatrixHitTest checks that Gestures.innerScrolls
+// in NsgoView.java uses the matrix-aware fromView + touchHit helpers and
+// delegates to Scrolling.canScrollUnder rather than a raw coordinate walk.
+func TestNsgoViewInnerScrollsUsesMatrixHitTest(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("java", "dev", "oneo", "nsgo", "NsgoView.java"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(src)
+	start := strings.Index(text, "private boolean innerScrolls(")
+	if start < 0 {
+		t.Fatal("NsgoView.java missing innerScrolls")
+	}
+	end := strings.Index(text[start:], "private void panEvent(")
+	if end < 0 {
+		t.Fatal("NsgoView.java missing panEvent after innerScrolls")
+	}
+	body := text[start : start+end]
+	for _, want := range []string{
+		"fromView(NsgoView.this, root, downX, downY)",
+		"touchHit(root, p[0], p[1])",
+		"hit.scroller",
+		"Scrolling.canScrollUnder(",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("innerScrolls missing %q", want)
+		}
+	}
+	for _, forbid := range []string{
+		"getLocationInWindow",
+		"scrollsUnder",
+		".getX()",
+		".getY()",
+	} {
+		if strings.Contains(body, forbid) {
+			t.Errorf("innerScrolls must not use raw coordinate walk %q", forbid)
+		}
+	}
 }
 
 func runScrollCheck(t *testing.T, name string) {

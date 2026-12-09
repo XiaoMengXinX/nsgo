@@ -14,6 +14,7 @@ public class ViewGroup extends View implements ViewParent {
     private final List<View> children = new ArrayList<>();
     private View firstTouchTarget;
     private boolean disallowIntercept;
+    private boolean clipChildren = true;
 
     public ViewGroup(Context context) {
         super(context);
@@ -45,7 +46,13 @@ public class ViewGroup extends View implements ViewParent {
 
     public void setClipToPadding(boolean clip) {}
 
-    public void setClipChildren(boolean clip) {}
+    public void setClipChildren(boolean clip) {
+        clipChildren = clip;
+    }
+
+    public boolean getClipChildren() {
+        return clipChildren;
+    }
 
     @Override
     public void requestDisallowInterceptTouchEvent(boolean disallowIntercept) {

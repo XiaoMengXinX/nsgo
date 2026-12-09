@@ -3,6 +3,7 @@ package android.view;
 import android.content.Context;
 import android.content.res.Resources;
 import android.graphics.Canvas;
+import android.graphics.Matrix;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -23,10 +24,10 @@ public class View {
     private int visibility = VISIBLE;
 
     private final Context context;
-    private int width, height;
+    private int left, top, width, height;
     private int scrollX, scrollY;
     private int padL, padT, padR, padB;
-    private float translationX, translationY, scaleX = 1, scaleY = 1, pivotX, pivotY;
+    private float translationX, translationY, scaleX = 1, scaleY = 1, rotation, pivotX, pivotY;
     ViewParent parent;
 
     public View(Context context) {
@@ -37,9 +38,24 @@ public class View {
         return context;
     }
 
+    public void setFrame(int left, int top, int width, int height) {
+        this.left = left;
+        this.top = top;
+        this.width = width;
+        this.height = height;
+    }
+
     public void setSize(int width, int height) {
         this.width = width;
         this.height = height;
+    }
+
+    public int getLeft() {
+        return left;
+    }
+
+    public int getTop() {
+        return top;
     }
 
     public int getWidth() {
@@ -118,6 +134,21 @@ public class View {
 
     public void setPivotY(float y) {
         pivotY = y;
+    }
+
+    public void setRotation(float degrees) {
+        rotation = degrees;
+    }
+
+    public Matrix getMatrix() {
+        Matrix matrix = new Matrix();
+        if (scaleX != 1f || scaleY != 1f || rotation != 0f || translationX != 0f || translationY != 0f) {
+            matrix.setTranslate(-pivotX, -pivotY);
+            if (scaleX != 1f || scaleY != 1f) matrix.postScale(scaleX, scaleY);
+            if (rotation != 0f) matrix.postRotate(rotation);
+            matrix.postTranslate(pivotX + translationX, pivotY + translationY);
+        }
+        return matrix;
     }
 
     public void setVerticalScrollBarEnabled(boolean enabled) {}

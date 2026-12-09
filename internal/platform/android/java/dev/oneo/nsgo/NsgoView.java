@@ -7665,25 +7665,20 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
          * scroll view has reached its edge.
          */
         private boolean innerScrolls(View root, float dx, float dy) {
-            if (!(root instanceof ViewGroup)) return false;
-            int[] at = new int[2], from = new int[2];
-            getLocationInWindow(at);
-            root.getLocationInWindow(from);
-            boolean horizontal = Math.abs(dx) >= Math.abs(dy);
-            int direction = (int) -Math.signum(horizontal ? dx : dy);
-            return scrollsUnder((ViewGroup) root, downX + at[0] - from[0], downY + at[1] - from[1], horizontal, direction);
-        }
-
-        private boolean scrollsUnder(ViewGroup group, float x, float y, boolean horizontal, int direction) {
-            for (int i = group.getChildCount() - 1; i >= 0; i--) {
-                View child = group.getChildAt(i);
-                if (child.getVisibility() != View.VISIBLE) continue;
-                float cx = x + group.getScrollX() - child.getX(), cy = y + group.getScrollY() - child.getY();
-                if (cx < 0 || cy < 0 || cx >= child.getWidth() || cy >= child.getHeight()) continue;
-                if (horizontal ? child.canScrollHorizontally(direction) : child.canScrollVertically(direction)) return true;
-                if (child instanceof ViewGroup && scrollsUnder((ViewGroup) child, cx, cy, horizontal, direction)) return true;
+            float[] p = fromView(NsgoView.this, root, downX, downY);
+            if (p == null) return false;
+            Node hit = touchHit(root, p[0], p[1]);
+            if (hit == null) return false;
+            View scroller = null;
+            View own = hit.scroller != null ? hit.scroller : hit.fieldScroll;
+            if (own != null) {
+                float[] sp = fromView(root, own, p[0], p[1]);
+                if (sp != null && sp[0] >= 0 && sp[1] >= 0
+                        && sp[0] < own.getWidth() && sp[1] < own.getHeight()) {
+                    scroller = own;
+                }
             }
-            return false;
+            return Scrolling.canScrollUnder(root, hit.view, scroller, hit.pointerEvents, dx, dy);
         }
 
         private void panEvent(int phase) {

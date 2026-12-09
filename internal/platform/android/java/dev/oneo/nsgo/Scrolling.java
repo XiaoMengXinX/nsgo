@@ -52,6 +52,33 @@ final class Scrolling {
     private static final float HANDLE_GRAB_THICKNESS = 32f;
     private static final float HANDLE_GRAB_SLOP = 8f;
 
+    /**
+     * Whether a touch that hit hitView inside root belongs to a scroll view
+     * that can still scroll its content the way a drag of (dx, dy) moves it,
+     * along the drag's main axis. When the scroll node itself was hit, checks
+     * hitScroller unless POINTER_EVENTS_BOX_ONLY intercepts touches before it;
+     * then walks hitView's ancestor chain up to root.
+     */
+    static boolean canScrollUnder(View root, View hitView, View hitScroller, int hitPointerEvents, float dx, float dy) {
+        if (hitView == null) return false;
+        boolean horizontal = Math.abs(dx) >= Math.abs(dy);
+        int direction = (int) -Math.signum(horizontal ? dx : dy);
+        if (direction == 0) return false;
+        if (hitScroller != null && hitPointerEvents != Protocol.POINTER_EVENTS_BOX_ONLY
+                && hitScroller.getVisibility() == View.VISIBLE
+                && canScroll(hitScroller, horizontal, direction)) {
+            return true;
+        }
+        for (View v = hitView; v != null && v != root; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
+            if (canScroll(v, horizontal, direction)) return true;
+        }
+        return false;
+    }
+
+    private static boolean canScroll(View view, boolean horizontal, int direction) {
+        return horizontal ? view.canScrollHorizontally(direction) : view.canScrollVertically(direction);
+    }
+
     /** A scroll view's configuration (core.ScrollConfig), lengths in points. */
     static final class Config {
         boolean horizontal, hideIndicator, paging, oneStep, noScroll, noBounces, refreshable, refreshing;
