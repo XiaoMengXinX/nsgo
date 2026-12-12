@@ -660,6 +660,11 @@ func newSurface(root engine.App, opts Options) *surface {
 
 // runUIKit runs UIKit's loop, which connects the scene, on this thread.
 func runUIKit(opts Options) {
+	// The main bundle is the app's own when a host such as LiveContainer
+	// loads it into the host's process, whose executable is the host's.
+	if resources := apple.GoString(objc.ID(apple.Class("NSBundle")).Send(sel("mainBundle")).Send(sel("resourcePath"))); resources != "" {
+		imageload.ResourceRoot = resources
+	}
 	loadUIKit()
 	apple.RegisterFonts(opts.Fonts)
 	argv := []*byte{&[]byte("nsgo\x00")[0], nil}
