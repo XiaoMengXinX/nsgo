@@ -633,10 +633,23 @@ type Options struct {
 // Run shows app full screen and runs UIKit's event loop. Call it from
 // main; it does not return.
 func Run(root engine.App, opts Options) {
+	useMainBundleResources()
 	updateConfig = opts.Updates
 	runner = newSurface(root, opts)
 	scenes = []*surface{runner}
 	runUIKit(opts)
+}
+
+// useMainBundleResources points imageload.ResourceRoot at the main bundle's
+// resource directory. The main bundle is the app's own when a host such as
+// LiveContainer loads it into the host's process, whose executable is the
+// host's.
+func useMainBundleResources() {
+	pool := objc.ID(apple.Class("NSAutoreleasePool")).Send(selNew)
+	defer pool.Send(sel("drain"))
+	if resources := apple.GoString(objc.ID(apple.Class("NSBundle")).Send(sel("mainBundle")).Send(sel("resourcePath"))); resources != "" {
+		imageload.ResourceRoot = resources
+	}
 }
 
 // newSurface is the surface the scene shows root in; a test host's has no
@@ -660,11 +673,6 @@ func newSurface(root engine.App, opts Options) *surface {
 
 // runUIKit runs UIKit's loop, which connects the scene, on this thread.
 func runUIKit(opts Options) {
-	// The main bundle is the app's own when a host such as LiveContainer
-	// loads it into the host's process, whose executable is the host's.
-	if resources := apple.GoString(objc.ID(apple.Class("NSBundle")).Send(sel("mainBundle")).Send(sel("resourcePath"))); resources != "" {
-		imageload.ResourceRoot = resources
-	}
 	loadUIKit()
 	apple.RegisterFonts(opts.Fonts)
 	argv := []*byte{&[]byte("nsgo\x00")[0], nil}

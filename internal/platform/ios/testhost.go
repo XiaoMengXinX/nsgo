@@ -24,6 +24,7 @@ func init() { testhost.Register(host{}) }
 type host struct{}
 
 func (host) Main(run func() int) {
+	useMainBundleResources()
 	sceneReady = make(chan struct{})
 	// devicectl on an iPhone and simctl in a simulator bridge the app's output but not its exit code: the tool's token marks where this run's output starts and what it exits with, as Android's host marks its log, even when the app ends before simctl attaches to it.
 	token := os.Getenv("NSGO_TEST_RUN")
