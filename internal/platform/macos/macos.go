@@ -2368,7 +2368,8 @@ func (s *surface) mouseButtonUpAt(btn driver.MouseButton, loc apple.CGPoint, mod
 	}
 	if h, ok := s.mouseHeld[btn]; ok {
 		delete(s.mouseHeld, btn)
-		if h.v != nil && h.v.native != 0 && h.v.native.Send(selWindow) != 0 {
+		// The down handler may have removed the view and released its NSView.
+		if h.v != nil && views[h.v.native] == h.v && h.v.native.Send(selWindow) != 0 {
 			p := h.v.windowPoint(loc)
 			h.v.report(driver.Event{
 				Kind:      driver.EventMouseUp,

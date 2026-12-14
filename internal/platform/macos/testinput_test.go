@@ -7,7 +7,9 @@ import (
 
 	"github.com/ebitengine/purego/objc"
 
+	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/engine"
 	"github.com/nsgo-dev/nsgo/internal/platform/apple"
 )
 
@@ -202,6 +204,52 @@ func TestKeyEventCarriesItsKeyCode(t *testing.T) {
 			if chars, ignoring := apple.GoString(event.Send(sel("characters"))), apple.GoString(event.Send(sel("charactersIgnoringModifiers"))); chars != "X" || ignoring != "x" {
 				t.Errorf("key %d: the event types %q, %q without modifiers", c.code, chars, ignoring)
 			}
+		}
+	})
+}
+
+func TestMouseUpAfterViewRemoval(t *testing.T) {
+	onMain(func() {
+		loadAppKit()
+		pool := objc.ID(apple.Class("NSAutoreleasePool")).Send(selNew)
+		defer pool.Send(sel("drain"))
+		s := newSurface(Options{Width: 200, Height: 100}, false)
+		s.window = newTestNSWindow()
+		s.window.Send(sel("setContentView:"), s.native)
+		defer s.destroy()
+
+		var held bool
+		s.engine = engine.Start(s, func(cx *core.Scope) core.Node {
+			show := core.NewSignal(cx, true)
+			cx.Effect(func() { held = core.MouseButtonHeld(cx, core.MouseButtonLeft) })
+			return core.Show{When: show.Get, Then: func(*core.Scope) core.Node {
+				return core.View{
+					Style:       core.Style{Width: core.Pt(200), Height: core.Pt(100)},
+					OnMouseDown: func(core.MouseButtonEvent) { show.Set(false) },
+				}
+			}}
+		}, engine.Options{Size: driver.Size{Width: 200, Height: 100}})
+		point := apple.CGPoint{X: 100, Y: 50}
+		// Let AppKit release the removed view between the two events.
+		func() {
+			eventPool := objc.ID(apple.Class("NSAutoreleasePool")).Send(selNew)
+			defer eventPool.Send(sel("drain"))
+			s.engine.Sync()
+			s.applyQueued()
+			if !s.mouseButtonDownAt(driver.MouseButtonLeft, point, driver.Modifiers{}, 1) {
+				t.Fatal("mouse down missed the view")
+			}
+			s.engine.Sync()
+			s.applyQueued()
+			objc.ID(apple.Class("CATransaction")).Send(sel("flush"))
+		}()
+		if !held || s.mouseViewAt(point) != nil {
+			t.Fatal("expected the pressed view to disappear while the button was held")
+		}
+		s.mouseButtonUpAt(driver.MouseButtonLeft, point, driver.Modifiers{}, 1)
+		s.engine.Sync()
+		if held {
+			t.Error("button still held after mouse up")
 		}
 	})
 }
