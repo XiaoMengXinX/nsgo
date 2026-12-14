@@ -3561,6 +3561,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
      */
     void backStarted(float progress, boolean fromRight) {
         if (!inputGate.allowInput()) return;
+        // The settling animator still owns the preview until its end listener
+        // restores the views and reports any completed pop to the engine.
+        if (backMove != null) backMove.end();
         backGesture = true;
         backFromRight = fromRight;
         backProgress = progress;
@@ -3568,13 +3571,13 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     }
 
     void backProgressed(float progress) {
-        if (!inputGate.allowInput()) return;
+        if (!inputGate.allowInput() || !backGesture) return;
         backProgress = progress;
         if (backScreen != null) placeBack(backDrag(progress));
     }
 
     void backCancelled() {
-        if (!inputGate.allowInput()) return;
+        if (!inputGate.allowInput() || !backGesture) return;
         backGesture = false;
         if (backScreen != null) settleBack(false);
         event(Protocol.EVENT_BACK_CANCELLED, 0, 0, 0, 0, "");
@@ -3583,6 +3586,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     /** The gesture went through: the screen leaves, then the engine pops it. */
     void backInvoked() {
         if (!inputGate.allowInput()) return;
+        // A button press can invoke back without starting a gesture.
+        if (backMove != null) backMove.end();
         backGesture = false;
         if (backScreen != null) {
             settleBack(true);
