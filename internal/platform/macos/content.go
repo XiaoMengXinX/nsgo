@@ -234,7 +234,7 @@ func (v *view) canClipContent() bool {
 func (v *view) canDisplay() bool {
 	return apple.CanDisplayContent(
 		v.shown(), v.layout != nil, v.contentLayer != 0, v.oversizedText,
-		v.contentFrame, v.contentScale(), v.canClipContent(), v.visibleClipRect,
+		v.contentFrame, v.contentScale, v.canClipContent, v.visibleClipRect,
 	)
 }
 

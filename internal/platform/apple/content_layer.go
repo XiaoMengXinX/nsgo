@@ -85,12 +85,13 @@ func DisplayContentLayer(layer objc.ID) {
 // CanDisplayContent reports whether a text or canvas view can currently
 // populate its content layer: it must be shown, and if it is an oversized text
 // view eligible for viewport clipping, it must have a non-empty visible clip
-// slice.
+// slice. Scale and clip eligibility can walk the whole ancestor chain.
+// Only query them when the layer needs a size or clipping decision.
 func CanDisplayContent(
 	shown, hasLayout, hasLayer, oversized bool,
 	contentFrame func() CGRect,
-	scale float64,
-	canClip bool,
+	scale func() float64,
+	canClip func() bool,
 	visibleClip func() (driver.Bounds, bool),
 ) bool {
 	if !shown {
@@ -98,9 +99,9 @@ func CanDisplayContent(
 	}
 	if hasLayout {
 		if !hasLayer {
-			oversized = NeedsClippedContent(RectToBounds(contentFrame()), scale)
+			oversized = NeedsClippedContent(RectToBounds(contentFrame()), scale())
 		}
-		if oversized && canClip {
+		if oversized && canClip() {
 			_, ok := visibleClip()
 			return ok
 		}
