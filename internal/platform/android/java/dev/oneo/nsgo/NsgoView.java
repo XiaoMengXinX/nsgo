@@ -445,6 +445,17 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         for (ShaderEffect effect : effects) effect.capture();
         return true;
     };
+    /**
+     * Redraws the backdrop containers whose last draw left out what a move
+     * since shows: a container or an ancestor can move, or scale in a back
+     * gesture, without the container drawing again.
+     */
+    private final ViewTreeObserver.OnPreDrawListener backdropMoves = () -> {
+        for (ViewGroup g : backdropAncestors) {
+            if (Backdrop.moved(g, backdropStateOf(g))) g.invalidate();
+        }
+        return true;
+    };
     private int rootID;
 
     // Animation, on the UI thread: the graph, whether a frame callback is
@@ -765,6 +776,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         updateGestureRects();
         if (preferredFrameRate > 0) refreshRateHint();
         if (!effects.isEmpty()) getViewTreeObserver().addOnPreDrawListener(drawEffects);
+        getViewTreeObserver().addOnPreDrawListener(backdropMoves);
         displayManager = getContext().getSystemService(DisplayManager.class);
         if (displayManager != null) displayManager.registerDisplayListener(displayListener, ui);
         // Embedded hosts may already have a focused sibling; keep it there.
@@ -927,6 +939,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         if (!audioInBackground()) pauseAudio();
         hapticPatterns.stop();
         getViewTreeObserver().removeOnPreDrawListener(drawEffects);
+        getViewTreeObserver().removeOnPreDrawListener(backdropMoves);
         for (ShaderEffect effect : effects) effect.detach();
         if (displayManager != null) {
             displayManager.unregisterDisplayListener(displayListener);

@@ -89,11 +89,28 @@ final class Box extends GradientDrawable {
         return null;
     }
 
-    /** Whether view's own background hides everything behind it: an opaque, square, normally blended fill over the whole view. */
+    /**
+     * Whether view's own background hides everything behind it: an opaque,
+     * square fill over the whole view, drawn as is, with no filter or blend
+     * mode to let what is behind show through.
+     */
     static boolean covers(View view) {
         Box box = background(view);
-        return box != null && view.getAlpha() >= 1f && (box.look.background >>> 24) == 0xff
-                && !box.look.rounded() && box.look.blend == 0;
+        return box != null && view.getAlpha() >= 1f && !box.filtered()
+                && view.getLayerType() == View.LAYER_TYPE_NONE
+                && (box.look.background >>> 24) == 0xff && !box.look.rounded();
+    }
+
+    /** Whether view's box draws outside the view's bounds: an outer shadow, an outline or a filter, such as a blur or a drop shadow. */
+    static boolean bleeds(View view) {
+        Box box = background(view);
+        return box != null && (box.hasOuter || box.hasOutline || box.filtered());
+    }
+
+    /** Whether the look last applied to the view gives it a filter or a blend mode, which Look.apply draws through a RenderEffect or a layer. */
+    private boolean filtered() {
+        Look l = applied();
+        return l != null && (l.colorMatrix != null || l.blur > 0 || l.dropShadow != null || l.blend != 0);
     }
 
     /** The logical clip, also used by hit testing once the render node stays unclipped. */

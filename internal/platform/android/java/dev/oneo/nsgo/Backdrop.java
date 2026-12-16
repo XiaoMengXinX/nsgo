@@ -80,6 +80,16 @@ final class Backdrop {
         }
     }
 
+    /**
+     * Whether container must draw again to show what its last draw left out:
+     * the child it started from no longer hides those under it, or a child
+     * left out off screen has come on screen, as when the container or an
+     * ancestor moved without redrawing it.
+     */
+    static boolean moved(ViewGroup container, Object state) {
+        return Build.VERSION.SDK_INT >= 31 && state != null && Api31.moved(container, (Api31.State) state);
+    }
+
     /** Draws container with its children's backdrop filters on hardware canvases from API 31; before it, on software canvases and when no child or descendant has a backdrop filter, it is cb.superDraw. */
     static void drawContainer(ViewGroup container, Canvas canvas, Host host, Callbacks cb, Object state) {
         if (Build.VERSION.SDK_INT < 31 || state == null || !canvas.isHardwareAccelerated()
@@ -115,10 +125,16 @@ final class Backdrop {
             final Path tempPath = new Path();
             final Rect tempBounds = new Rect();
             final RectF tempRect = new RectF();
-            /** The part of the container on screen and a child's bounds in it, for leaving out children off screen. */
-            final Rect shown = new Rect();
+            /** The child the last draw started from, hiding the children under it, or null. */
+            View cover;
+            /** The children the last draw left out as off screen. */
+            final java.util.ArrayList<View> offScreen = new java.util.ArrayList<>();
+            /** The window's area in the container's child coordinates, and what finding it and a child's bounds there take. */
+            final RectF window = new RectF();
             final RectF childBounds = new RectF();
             final Matrix childMatrix = new Matrix();
+            final Matrix toWindow = new Matrix();
+            final Matrix fromWindow = new Matrix();
 
             // Each draw pass records into fresh RenderNodes rather than pooling
             // across frames: an un-invalidated descendant keeps a cached
@@ -145,6 +161,8 @@ final class Backdrop {
 
             void release() {
                 inherited = null;
+                cover = null;
+                offScreen.clear();
             }
         }
 
@@ -232,6 +250,8 @@ final class Backdrop {
                 return;
             }
             int[] order = childOrder(container, count);
+            state.cover = null;
+            state.offScreen.clear();
             // Children under one that hides the whole container cannot be
             // seen: drawing them would still run their own backdrops on every
             // frame, such as those of the pages under a pushed page.
@@ -245,8 +265,7 @@ final class Backdrop {
             }
             // Children wholly off screen, such as a pager's other pages, would
             // still be recorded into what every blur here draws.
-            boolean cull = container.getLocalVisibleRect(state.shown);
-            if (cull) state.shown.offset(container.getScrollX(), container.getScrollY());
+            boolean cull = window(container, state);
             int lastNeed = -1;
             for (int oi = first; oi < count; oi++) {
                 View child = container.getChildAt(order[oi]);
@@ -259,6 +278,7 @@ final class Backdrop {
                 cb.superDraw(canvas);
                 return;
             }
+            if (first > 0) state.cover = container.getChildAt(order[first]);
 
             state.drawing = true;
             try {
@@ -287,7 +307,11 @@ final class Backdrop {
 
                 for (int oi = first; oi < count; oi++) {
                     View child = container.getChildAt(order[oi]);
-                    if (child.getVisibility() != View.VISIBLE || cull && offScreen(child, state)) continue;
+                    if (child.getVisibility() != View.VISIBLE) continue;
+                    if (cull && offScreen(child, state)) {
+                        state.offScreen.add(child);
+                        continue;
+                    }
                     BackdropMath.Spec spec = host.backdrop(child);
                     boolean needsBlur = spec != null && spec.active();
                     boolean needsDesc = host.hasBackdropDescendant(child);
@@ -354,20 +378,24 @@ final class Backdrop {
                                 int down = BackdropMath.downsample(spec.blur);
                                 RenderEffect effect = createEffect(spec.blur / down, spec.colorMatrix);
                                 if (effect != null) {
-                                    int sw = (bw + down - 1) / down, sh = (bh + down - 1) / down;
-                                    RenderNode blurred = State.newBlur(sw, sh);
+                                    childBlur = State.newBlur(bw, bh);
+                                    childBlur.setAlpha(child.getAlpha());
+                                    RenderNode blurred = childBlur;
+                                    if (down > 1) {
+                                        blurred = State.newBlur((bw + down - 1) / down, (bh + down - 1) / down);
+                                    }
                                     blurred.setRenderEffect(effect);
                                     RecordingCanvas bc = blurred.beginRecording();
-                                    bc.scale(1f / down, 1f / down);
+                                    if (down > 1) bc.scale(1f / down, 1f / down);
                                     bc.translate(-blurLeft, -blurTop);
                                     bc.drawRenderNode(accumulated);
                                     blurred.endRecording();
-                                    childBlur = State.newBlur(bw, bh);
-                                    childBlur.setAlpha(child.getAlpha());
-                                    RecordingCanvas oc = childBlur.beginRecording();
-                                    oc.scale(down, down);
-                                    oc.drawRenderNode(blurred);
-                                    childBlur.endRecording();
+                                    if (down > 1) {
+                                        RecordingCanvas oc = childBlur.beginRecording();
+                                        oc.scale(down, down);
+                                        oc.drawRenderNode(blurred);
+                                        childBlur.endRecording();
+                                    }
                                 }
                             }
                         }
@@ -458,14 +486,55 @@ final class Backdrop {
             }
         }
 
-        /** Whether child lies wholly outside the part of its container on screen, state.shown. */
+        static boolean moved(ViewGroup container, State state) {
+            View cover = state.cover;
+            if (cover != null && (cover.getParent() != container || cover.getVisibility() != View.VISIBLE
+                    || !hides(cover, container.getWidth(), container.getHeight()))) {
+                return true;
+            }
+            if (state.offScreen.isEmpty()) return false;
+            if (!window(container, state)) return true;
+            for (int i = 0, n = state.offScreen.size(); i < n; i++) {
+                View child = state.offScreen.get(i);
+                if (child.getParent() == container && child.getVisibility() == View.VISIBLE && !offScreen(child, state)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /**
+         * Puts in state.window the window's bounds in container's child
+         * coordinates, through the transforms and scrolls of the container and
+         * its ancestors; false when a transform there cannot be undone.
+         */
+        private static boolean window(ViewGroup container, State state) {
+            View root = container.getRootView();
+            Matrix m = state.toWindow;
+            m.reset();
+            root.transformMatrixToGlobal(m);
+            RectF r = state.window;
+            r.set(0, 0, root.getWidth(), root.getHeight());
+            m.mapRect(r);
+            m.reset();
+            container.transformMatrixToGlobal(m);
+            if (!m.invert(state.fromWindow)) return false;
+            state.fromWindow.mapRect(r);
+            r.offset(container.getScrollX(), container.getScrollY());
+            return true;
+        }
+
+        /** Whether child, drawing nothing outside its bounds, lies wholly outside state.window. */
         private static boolean offScreen(View child, State state) {
+            // What draws outside its bounds may still show.
+            if (Box.bleeds(child) || child.getZ() > 0) return false;
+            if (child instanceof ViewGroup && !((ViewGroup) child).getClipChildren() && !Box.clips(child)) return false;
             RectF b = state.childBounds;
             b.set(0, 0, child.getWidth(), child.getHeight());
             state.childMatrix.set(child.getMatrix());
             state.childMatrix.postTranslate(child.getLeft(), child.getTop());
             state.childMatrix.mapRect(b);
-            Rect s = state.shown;
+            RectF s = state.window;
             return b.right <= s.left || b.left >= s.right || b.bottom <= s.top || b.top >= s.bottom;
         }
 

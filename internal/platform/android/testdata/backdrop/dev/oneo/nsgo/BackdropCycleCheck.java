@@ -64,6 +64,7 @@ public final class BackdropCycleCheck {
         testOpaqueContainerStartsItsBackdrops();
         testCoveredSiblingsAreNotDrawn();
         testOffScreenChildrenAreNotDrawn();
+        testMovedCoverRedraws();
         System.out.println("ok");
     }
 
@@ -188,7 +189,8 @@ public final class BackdropCycleCheck {
             TestHost host = new TestHost();
             Container stack = new Container("stack", 0, 0, 1000, 2000, host);
             View under = new View("under", 0, 0, 1000, 2000);
-            Container page = new Container("page", 0, 0, 1000, 2000, host);
+            // Shorter than the stack, the page leaves the one under it drawn.
+            Container page = new Container("page", 0, 100, 1000, 1900, host);
             View bar = new View("bar", 0, 0, 1000, 120);
             page.addView(bar);
             stack.addView(under);
@@ -251,33 +253,73 @@ public final class BackdropCycleCheck {
     /**
      * A pager shows one of its pages: the pages off screen beside it are left
      * out of what the shown page's blur draws, and the shown one is drawn.
+     * Once the row moves a left-out page on screen without drawing again,
+     * the row reports it must draw again.
      */
     private static void testOffScreenChildrenAreNotDrawn() {
-        TestHost host = new TestHost();
-        Container row = new Container("row", 0, 0, 3000, 2000, host);
-        View left = new View("left-page", 0, 0, 1000, 2000);
-        Container shownPage = new Container("shown-page", 1000, 0, 1000, 2000, host);
-        View list = new View("list", 0, 0, 1000, 2000);
-        View bar = new View("filters", 0, 0, 1000, 120);
-        View right = new View("right-page", 2000, 0, 1000, 2000);
-        shownPage.addView(list);
-        shownPage.addView(bar);
-        row.addView(left);
-        row.addView(shownPage);
-        row.addView(right);
-        host.specs.put(bar, new BackdropMath.Spec(null, 24f));
-        host.ancestors.add(row);
-        host.ancestors.add(shownPage);
-        row.shown = new android.graphics.Rect(1000, 0, 2000, 2000);
+        for (boolean scrolled : new boolean[] {false, true}) {
+            String name = scrolled ? "off screen, scrolled" : "off screen";
+            TestHost host = new TestHost();
+            ViewGroup window = new ViewGroup("window", 0, 0, 1000, 2000);
+            // The row shows its middle page by its position or by its scroll.
+            Container row = new Container("row", scrolled ? 0 : -1000, 0, 3000, 2000, host);
+            if (scrolled) row.scrollX = 1000;
+            View left = new View("left-page", 0, 0, 1000, 2000);
+            Container shownPage = new Container("shown-page", 1000, 0, 1000, 2000, host);
+            View list = new View("list", 0, 0, 1000, 2000);
+            View bar = new View("filters", 0, 0, 1000, 120);
+            View right = new View("right-page", 2000, 0, 1000, 2000);
+            shownPage.addView(list);
+            shownPage.addView(bar);
+            row.addView(left);
+            row.addView(shownPage);
+            row.addView(right);
+            window.addView(row);
+            host.specs.put(bar, new BackdropMath.Spec(null, 24f));
+            host.ancestors.add(row);
+            host.ancestors.add(shownPage);
 
-        RenderNode root = row.updateDisplayListIfDirty();
-        verifyAcyclic("off screen", root);
-        if (reaches(root, left.displayList, new IdentityHashMap<>()) || reaches(root, right.displayList, new IdentityHashMap<>())) {
-            throw new AssertionError("off screen: a page beside the shown one is drawn");
+            RenderNode root = row.updateDisplayListIfDirty();
+            verifyAcyclic(name, root);
+            if (reaches(root, left.displayList, new IdentityHashMap<>()) || reaches(root, right.displayList, new IdentityHashMap<>())) {
+                throw new AssertionError(name + ": a page beside the shown one is drawn");
+            }
+            if (!reaches(root, list.displayList, new IdentityHashMap<>())) {
+                throw new AssertionError(name + ": the shown page lost its list");
+            }
+            if (Backdrop.moved(row, row.state)) throw new AssertionError(name + ": an unmoved row must draw again");
+            row.matrix.postTranslate(300, 0);
+            if (!Backdrop.moved(row, row.state)) {
+                throw new AssertionError(name + ": the row moved the left page on screen and keeps it left out");
+            }
         }
-        if (!reaches(root, list.displayList, new IdentityHashMap<>())) {
-            throw new AssertionError("off screen: the shown page lost its list");
+    }
+
+    /** A page covering the stack that starts to move, as in a back gesture, makes the stack draw the page under it again. */
+    private static void testMovedCoverRedraws() {
+        TestHost host = new TestHost();
+        ViewGroup window = new ViewGroup("window", 0, 0, 1000, 2000);
+        Container stack = new Container("stack", 0, 0, 1000, 2000, host);
+        View under = new View("under", 0, 0, 1000, 2000);
+        Container page = new Container("page", 0, 0, 1000, 2000, host);
+        View bar = new View("bar", 0, 0, 1000, 120);
+        page.addView(bar);
+        stack.addView(under);
+        stack.addView(page);
+        window.addView(stack);
+        host.specs.put(bar, new BackdropMath.Spec(null, 24f));
+        host.ancestors.add(stack);
+        host.ancestors.add(page);
+        Box.covering.clear();
+        Box.covering.add(page);
+
+        stack.updateDisplayListIfDirty();
+        if (Backdrop.moved(stack, stack.state)) throw new AssertionError("cover: an unmoved stack must draw again");
+        page.matrix.postTranslate(40, 0);
+        if (!Backdrop.moved(stack, stack.state)) {
+            throw new AssertionError("cover: the top page moved and the page under it stays undrawn");
         }
+        Box.covering.clear();
     }
 
     private static RenderNode find(RenderNode node, String prefix, IdentityHashMap<RenderNode, Boolean> seen) {

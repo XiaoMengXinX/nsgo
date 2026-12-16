@@ -14,6 +14,7 @@ public class ViewGroup extends View {
 
     public void addView(View child) {
         children.add(child);
+        child.parent = this;
     }
 
     public int getChildCount() { return children.size(); }

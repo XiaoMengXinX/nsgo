@@ -24,6 +24,13 @@ public class RectF {
         set(r.left, r.top, r.right, r.bottom);
     }
 
+    public void offset(float dx, float dy) {
+        left += dx;
+        top += dy;
+        right += dx;
+        bottom += dy;
+    }
+
     public boolean intersect(float left, float top, float right, float bottom) {
         float l = Math.max(this.left, left);
         float t = Math.max(this.top, top);

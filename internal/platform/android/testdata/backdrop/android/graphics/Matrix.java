@@ -17,6 +17,15 @@ public class Matrix {
         ty = src.ty;
     }
 
+    public void reset() {
+        tx = 0;
+        ty = 0;
+    }
+
+    public boolean preTranslate(float dx, float dy) { return postTranslate(dx, dy); }
+
+    public boolean preConcat(Matrix other) { return postConcat(other); }
+
     public boolean isIdentity() { return tx == 0 && ty == 0; }
 
     public boolean postTranslate(float dx, float dy) {

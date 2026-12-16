@@ -12,5 +12,9 @@ final class Box {
 
     static boolean covers(View view) { return covering.contains(view); }
 
+    static boolean bleeds(View view) { return false; }
+
+    static boolean clips(View view) { return false; }
+
     Path shape(Rect b, Path path) { return path; }
 }

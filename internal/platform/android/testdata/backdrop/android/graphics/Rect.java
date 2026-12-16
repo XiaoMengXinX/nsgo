@@ -13,13 +13,6 @@ public class Rect {
         return left >= right || top >= bottom;
     }
 
-    public void offset(int dx, int dy) {
-        left += dx;
-        right += dx;
-        top += dy;
-        bottom += dy;
-    }
-
     public void set(int left, int top, int right, int bottom) {
         this.left = left;
         this.top = top;

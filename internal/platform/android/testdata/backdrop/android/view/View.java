@@ -20,6 +20,7 @@ public class View {
     public final Matrix matrix = new Matrix();
     public Drawable background;
     public boolean clipToOutline;
+    public ViewGroup parent;
 
     public View(String tag, int left, int top, int width, int height) {
         this.tag = tag;
@@ -44,12 +45,16 @@ public class View {
     public Matrix getMatrix() { return matrix; }
     public Drawable getBackground() { return background; }
     public boolean getClipToOutline() { return clipToOutline; }
-    /** The part of the view on screen in its own coordinates, set by a test; null shows all of it. */
-    public android.graphics.Rect shown;
-    public boolean getLocalVisibleRect(android.graphics.Rect r) {
-        if (shown == null) r.set(0, 0, width, height);
-        else r.set(shown.left, shown.top, shown.right, shown.bottom);
-        return !r.isEmpty();
+    public ViewGroup getParent() { return parent; }
+    public View getRootView() { return parent == null ? this : parent.getRootView(); }
+    /** Maps view-local coordinates to the root's, as Android does through positions, scrolls and transforms. */
+    public void transformMatrixToGlobal(Matrix m) {
+        if (parent != null) {
+            parent.transformMatrixToGlobal(m);
+            m.preTranslate(-parent.scrollX, -parent.scrollY);
+        }
+        m.preTranslate(left, top);
+        m.preConcat(matrix);
     }
     public long getDrawingTime() { return 0; }
 
