@@ -92,8 +92,12 @@ final class Backdrop {
 
     /** Draws container with its children's backdrop filters on hardware canvases from API 31; before it, on software canvases and when no child or descendant has a backdrop filter, it is cb.superDraw. */
     static void drawContainer(ViewGroup container, Canvas canvas, Host host, Callbacks cb, Object state) {
-        if (Build.VERSION.SDK_INT < 31 || state == null || !canvas.isHardwareAccelerated()
-                || host == null || !host.hasBackdropDescendant(container)) {
+        if (Build.VERSION.SDK_INT < 31 || state == null) {
+            cb.superDraw(canvas);
+            return;
+        }
+        if (!canvas.isHardwareAccelerated() || host == null || !host.hasBackdropDescendant(container)) {
+            Api31.clearCulled((Api31.State) state);
             cb.superDraw(canvas);
             return;
         }
@@ -159,11 +163,19 @@ final class Backdrop {
                 return n;
             }
 
-            void release() {
-                inherited = null;
+            void clearCulled() {
                 cover = null;
                 offScreen.clear();
             }
+
+            void release() {
+                inherited = null;
+                clearCulled();
+            }
+        }
+
+        static void clearCulled(State state) {
+            state.clearCulled();
         }
 
         static void setInherited(Object state, Object source) {
@@ -184,6 +196,7 @@ final class Backdrop {
         }
 
         static Object forwardContainerBackground(ViewGroup container, State state, View child) {
+            state.clearCulled();
             Source inherited = Box.covers(container) ? null : state.inherited;
             Drawable bg = container.getBackground();
             if (bg == null) {
@@ -222,10 +235,10 @@ final class Backdrop {
         }
 
         /** Builds a backdrop filter's RenderEffect: a Gaussian blur with clamped edges, chained with a ColorMatrixColorFilter for color filters. */
-        static RenderEffect createEffect(float blurPx, float[] colorMatrix) {
+        static RenderEffect createEffect(float blurX, float blurY, float[] colorMatrix) {
             RenderEffect effect = null;
-            if (blurPx > 0f && Float.isFinite(blurPx)) {
-                effect = RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP);
+            if (blurX > 0f && blurY > 0f && Float.isFinite(blurX) && Float.isFinite(blurY)) {
+                effect = RenderEffect.createBlurEffect(blurX, blurY, Shader.TileMode.CLAMP);
             }
             if (colorMatrix != null) {
                 ColorMatrixColorFilter cf = new ColorMatrixColorFilter(
@@ -238,6 +251,7 @@ final class Backdrop {
         }
 
         static void drawContainer(ViewGroup container, Canvas canvas, Host host, Callbacks cb, State state) {
+            state.clearCulled();
             if (state.drawing) {
                 // Re-entrancy guard: prevent any infinite recursion.
                 cb.superDraw(canvas);
@@ -250,17 +264,17 @@ final class Backdrop {
                 return;
             }
             int[] order = childOrder(container, count);
-            state.cover = null;
-            state.offScreen.clear();
             // Children under one that hides the whole container cannot be
             // seen: drawing them would still run their own backdrops on every
             // frame, such as those of the pages under a pushed page.
             int first = 0;
-            for (int oi = count - 1; oi > 0; oi--) {
-                View child = container.getChildAt(order[oi]);
-                if (child.getVisibility() == View.VISIBLE && hides(child, w, h)) {
-                    first = oi;
-                    break;
+            if (container.getClipChildren() || Box.clips(container)) {
+                for (int oi = count - 1; oi > 0; oi--) {
+                    View child = container.getChildAt(order[oi]);
+                    if (child.getVisibility() == View.VISIBLE && hides(child, container, w, h)) {
+                        first = oi;
+                        break;
+                    }
                 }
             }
             // Children wholly off screen, such as a pager's other pages, would
@@ -302,7 +316,7 @@ final class Backdrop {
                 RenderNode accumulated = null;
                 RenderNode openSeg = State.newSegment(w, h);
                 RecordingCanvas rc = openSeg.beginRecording();
-                if (first == 0) drawBackground(container, rc);
+                if (first == 0 || Box.bleeds(container)) drawBackground(container, rc);
                 rc.enableZ();
 
                 for (int oi = first; oi < count; oi++) {
@@ -376,23 +390,25 @@ final class Backdrop {
                                 // blurs the backdrop drawn at a fraction of its size, which
                                 // the outer node scales back up.
                                 int down = BackdropMath.downsample(spec.blur);
-                                RenderEffect effect = createEffect(spec.blur / down, spec.colorMatrix);
+                                int sw = down > 1 ? (bw + down - 1) / down : bw;
+                                int sh = down > 1 ? (bh + down - 1) / down : bh;
+                                boolean scaled = sw < bw || sh < bh;
+                                float sx = scaled ? (float) sw / bw : 1f;
+                                float sy = scaled ? (float) sh / bh : 1f;
+                                RenderEffect effect = createEffect(spec.blur * sx, spec.blur * sy, spec.colorMatrix);
                                 if (effect != null) {
                                     childBlur = State.newBlur(bw, bh);
                                     childBlur.setAlpha(child.getAlpha());
-                                    RenderNode blurred = childBlur;
-                                    if (down > 1) {
-                                        blurred = State.newBlur((bw + down - 1) / down, (bh + down - 1) / down);
-                                    }
+                                    RenderNode blurred = scaled ? State.newBlur(sw, sh) : childBlur;
                                     blurred.setRenderEffect(effect);
                                     RecordingCanvas bc = blurred.beginRecording();
-                                    if (down > 1) bc.scale(1f / down, 1f / down);
+                                    if (scaled) bc.scale(sx, sy);
                                     bc.translate(-blurLeft, -blurTop);
                                     bc.drawRenderNode(accumulated);
                                     blurred.endRecording();
-                                    if (down > 1) {
+                                    if (scaled) {
                                         RecordingCanvas oc = childBlur.beginRecording();
-                                        oc.scale(down, down);
+                                        oc.scale((float) bw / sw, (float) bh / sh);
                                         oc.drawRenderNode(blurred);
                                         childBlur.endRecording();
                                     }
@@ -487,16 +503,27 @@ final class Backdrop {
         }
 
         static boolean moved(ViewGroup container, State state) {
+            if (state.cover == null && state.offScreen.isEmpty()) return false;
+            int w = container.getWidth(), h = container.getHeight();
+            if (!container.isShown() || w <= 0 || h <= 0) {
+                state.clearCulled();
+                return false;
+            }
             View cover = state.cover;
             if (cover != null && (cover.getParent() != container || cover.getVisibility() != View.VISIBLE
-                    || !hides(cover, container.getWidth(), container.getHeight()))) {
+                    || !hides(cover, container, w, h))) {
+                state.clearCulled();
                 return true;
             }
             if (state.offScreen.isEmpty()) return false;
-            if (!window(container, state)) return true;
+            if (!window(container, state)) {
+                state.clearCulled();
+                return true;
+            }
             for (int i = 0, n = state.offScreen.size(); i < n; i++) {
                 View child = state.offScreen.get(i);
                 if (child.getParent() == container && child.getVisibility() == View.VISIBLE && !offScreen(child, state)) {
+                    state.clearCulled();
                     return true;
                 }
             }
@@ -538,10 +565,14 @@ final class Backdrop {
             return b.right <= s.left || b.left >= s.right || b.bottom <= s.top || b.top >= s.bottom;
         }
 
-        /** Whether child, untransformed and opaque, covers the w by h container it lies in. */
-        private static boolean hides(View child, int w, int h) {
-            return child.getMatrix().isIdentity() && child.getLeft() <= 0 && child.getTop() <= 0
-                    && child.getLeft() + child.getWidth() >= w && child.getTop() + child.getHeight() >= h
+        /** Whether child, untransformed and opaque, covers container's clipped viewport. */
+        private static boolean hides(View child, ViewGroup container, int w, int h) {
+            if (!container.getClipChildren() && !Box.clips(container)) return false;
+            int sx = container.getScrollX(), sy = container.getScrollY();
+            return child.getMatrix().isIdentity()
+                    && child.getLeft() <= sx && child.getTop() <= sy
+                    && child.getLeft() + child.getWidth() >= sx + w
+                    && child.getTop() + child.getHeight() >= sy + h
                     && Box.covers(child);
         }
 

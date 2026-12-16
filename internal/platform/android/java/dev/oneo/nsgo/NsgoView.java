@@ -656,6 +656,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
     /** Rebuilds the set of containers holding a backdrop-filtered descendant, letting the new ones draw and releasing what those that no longer hold one kept. */
     private void updateBackdropAncestors() {
+        boolean wasEmpty = backdropAncestors.isEmpty();
         HashSet<ViewGroup> prev = new HashSet<>(backdropAncestors);
         backdropAncestors.clear();
         for (Node n : backdropNodes) {
@@ -680,6 +681,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 g.invalidate();
             }
         }
+        if (Build.VERSION.SDK_INT >= 31 && wasEmpty != backdropAncestors.isEmpty() && isAttachedToWindow()) {
+            if (backdropAncestors.isEmpty()) getViewTreeObserver().removeOnPreDrawListener(backdropMoves);
+            else getViewTreeObserver().addOnPreDrawListener(backdropMoves);
+        }
     }
 
     /** Releases the backdrop state n's views keep. */
@@ -690,8 +695,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
     /** Releases all backdrop state, as the view lets its tree go. */
     private void releaseAllBackdrops() {
+        boolean had = !backdropAncestors.isEmpty();
         backdropNodes.clear();
         backdropAncestors.clear();
+        if (Build.VERSION.SDK_INT >= 31 && had && isAttachedToWindow()) {
+            getViewTreeObserver().removeOnPreDrawListener(backdropMoves);
+        }
         Backdrop.release(backdropState);
         for (int i = 0; i < nodes.size(); i++) releaseBackdrops(nodes.valueAt(i));
     }
@@ -776,7 +785,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         updateGestureRects();
         if (preferredFrameRate > 0) refreshRateHint();
         if (!effects.isEmpty()) getViewTreeObserver().addOnPreDrawListener(drawEffects);
-        getViewTreeObserver().addOnPreDrawListener(backdropMoves);
+        if (Build.VERSION.SDK_INT >= 31 && !backdropAncestors.isEmpty()) getViewTreeObserver().addOnPreDrawListener(backdropMoves);
         displayManager = getContext().getSystemService(DisplayManager.class);
         if (displayManager != null) displayManager.registerDisplayListener(displayListener, ui);
         // Embedded hosts may already have a focused sibling; keep it there.

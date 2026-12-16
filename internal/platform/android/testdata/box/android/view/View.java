@@ -10,9 +10,12 @@ public class View {
 
     public float translationX, translationY, alpha = 1f;
     public int renderEffectCalls, translationYCalls, alphaCalls;
+    public Drawable background;
+    public int layerType = LAYER_TYPE_NONE;
+    public boolean clipToOutline;
 
-    public Drawable getBackground() { return null; }
-    public boolean getClipToOutline() { return false; }
+    public Drawable getBackground() { return background; }
+    public boolean getClipToOutline() { return clipToOutline; }
     public int getWidth() { return 0; }
     public int getHeight() { return 0; }
     public float getAlpha() { return alpha; }
@@ -33,6 +36,6 @@ public class View {
     public boolean isPivotSet() { return false; }
     public void resetPivot() {}
     public void setRenderEffect(RenderEffect effect) { renderEffectCalls++; }
-    public int getLayerType() { return LAYER_TYPE_NONE; }
+    public int getLayerType() { return layerType; }
     public void setLayerType(int layerType, Paint paint) {}
 }

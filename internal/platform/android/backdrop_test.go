@@ -92,6 +92,24 @@ func TestBackdropMathJava(t *testing.T) {
 		{[9]float32{10.5, 20.2, 100.1, 80.9, 0, 0, 0, 500, 500}, "pad 10 20 101 81"}, // no blur: the box's pixels
 		{[9]float32{600, 600, 700, 700, 10, 0, 0, 500, 500}, "pad null"},             // outside the surface
 	}
+	downsamples := []struct {
+		blur float32
+		want int
+	}{
+		{-5, 1},
+		{0, 1},
+		{15.9, 1},
+		{16, 1},
+		{31.9, 1},
+		{32, 2},
+		{47.9, 2},
+		{48, 3},
+		{63.9, 3},
+		{64, 4},
+		{128, 4},
+		{float32(math.NaN()), 1},
+		{float32(math.Inf(1)), 4},
+	}
 
 	var w writer
 	w.u32(uint32(len(specs)))
@@ -116,6 +134,11 @@ func TestBackdropMathJava(t *testing.T) {
 	for _, p := range pads {
 		w.floats(p.in[:]...)
 		want = append(want, p.want)
+	}
+	w.u32(uint32(len(downsamples)))
+	for _, d := range downsamples {
+		w.float(d.blur)
+		want = append(want, fmt.Sprintf("down %d", d.want))
 	}
 
 	dir := t.TempDir()

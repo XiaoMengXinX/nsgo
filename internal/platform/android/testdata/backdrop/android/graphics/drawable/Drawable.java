@@ -5,6 +5,7 @@ import android.graphics.Rect;
 
 public class Drawable {
     private final Rect bounds = new Rect();
+    public int draws;
 
     public Rect getBounds() { return bounds; }
 
@@ -12,5 +13,7 @@ public class Drawable {
         bounds.set(left, top, right, bottom);
     }
 
-    public void draw(Canvas canvas) {}
+    public void draw(Canvas canvas) {
+        draws++;
+    }
 }

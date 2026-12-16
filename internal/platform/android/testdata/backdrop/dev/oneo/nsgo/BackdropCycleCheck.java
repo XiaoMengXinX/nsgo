@@ -65,6 +65,12 @@ public final class BackdropCycleCheck {
         testCoveredSiblingsAreNotDrawn();
         testOffScreenChildrenAreNotDrawn();
         testMovedCoverRedraws();
+        testDownsampledBlurScaling();
+        testMovedStaleStateAndNoLoop();
+        testCoverPreservesBleedingContainerBackground();
+        testUnclippedContainerDoesNotSkipEarlierSiblings();
+        testCoverAccountsForScrollOffset();
+        testOffScreenUnclippedViewGroupChild();
         System.out.println("ok");
     }
 
@@ -319,7 +325,360 @@ public final class BackdropCycleCheck {
         if (!Backdrop.moved(stack, stack.state)) {
             throw new AssertionError("cover: the top page moved and the page under it stays undrawn");
         }
-        Box.covering.clear();
+        Box.reset();
+    }
+
+    /**
+     * Wide blurs (blur >= 32 px, downsample > 1) blur into a smaller RenderNode
+     * scaled by exact (sw/bw, sh/bh) and upscale by (bw/sw, bh/sh) with blur
+     * radii scaled per axis, avoiding unpainted transparent edge bands when
+     * dimensions are not divisible by the downsample factor.
+     */
+    private static void testDownsampledBlurScaling() {
+        Box.reset();
+        TestHost host = new TestHost();
+        // 101x53 is not divisible by downsample(48f) == 3 on either axis.
+        Container root = new Container("root", 0, 0, 101, 53, host);
+        View bg = new View("bg", 0, 0, 101, 53);
+        View bar = new View("bar", 0, 0, 101, 53);
+        root.addView(bg);
+        root.addView(bar);
+        host.specs.put(bar, new BackdropMath.Spec(null, 48f));
+        host.ancestors.add(root);
+
+        RenderNode dl = root.updateDisplayListIfDirty();
+        verifyAcyclic("downsampled blur", dl);
+
+        RenderNode outerBlur = find(dl, "nsgo-backdrop-blur", new IdentityHashMap<>());
+        if (outerBlur == null) throw new AssertionError("downsampled blur: outer blur node missing");
+        if (outerBlur.right - outerBlur.left != 101 || outerBlur.bottom - outerBlur.top != 53) {
+            throw new AssertionError("downsampled blur: outer size " + (outerBlur.right - outerBlur.left)
+                    + "x" + (outerBlur.bottom - outerBlur.top) + ", want 101x53");
+        }
+        if (outerBlur.renderEffect != null) {
+            throw new AssertionError("downsampled blur: effect should live on inner node, not outer");
+        }
+        if (outerBlur.children.size() != 1 || !outerBlur.children.get(0).name.startsWith("nsgo-backdrop-blur")) {
+            throw new AssertionError("downsampled blur: expected single inner blur child");
+        }
+        RenderNode innerBlur = outerBlur.children.get(0);
+        int sw = (101 + 3 - 1) / 3; // 34
+        int sh = (53 + 3 - 1) / 3;  // 18
+        if (innerBlur.right - innerBlur.left != sw || innerBlur.bottom - innerBlur.top != sh) {
+            throw new AssertionError("downsampled blur: inner size " + (innerBlur.right - innerBlur.left)
+                    + "x" + (innerBlur.bottom - innerBlur.top) + ", want " + sw + "x" + sh);
+        }
+        float wantDownX = (float) sw / 101f, wantDownY = (float) sh / 53f;
+        float wantUpX = 101f / sw, wantUpY = 53f / sh;
+        if (Math.abs(innerBlur.scaleX - wantDownX) > 1e-5f || Math.abs(innerBlur.scaleY - wantDownY) > 1e-5f) {
+            throw new AssertionError("downsampled blur: inner scale " + innerBlur.scaleX + "," + innerBlur.scaleY
+                    + ", want " + wantDownX + "," + wantDownY);
+        }
+        if (Math.abs(outerBlur.scaleX - wantUpX) > 1e-5f || Math.abs(outerBlur.scaleY - wantUpY) > 1e-5f) {
+            throw new AssertionError("downsampled blur: outer scale " + outerBlur.scaleX + "," + outerBlur.scaleY
+                    + ", want " + wantUpX + "," + wantUpY);
+        }
+        if (innerBlur.renderEffect == null
+                || Math.abs(innerBlur.renderEffect.blurX - 48f * wantDownX) > 1e-4f
+                || Math.abs(innerBlur.renderEffect.blurY - 48f * wantDownY) > 1e-4f) {
+            throw new AssertionError("downsampled blur: effect blur mismatch");
+        }
+    }
+
+    /**
+     * Hidden or zero-sized containers and early-returning drawContainer calls
+     * clear stale cover/offScreen state so moved() never loops invalidate()
+     * every frame; a singular ancestor matrix triggers at most one redraw.
+     */
+    private static void testMovedStaleStateAndNoLoop() {
+        Box.reset();
+        // 1. Hidden container (GONE, INVISIBLE, or hidden ancestor) clears state and returns false.
+        for (int mode = 0; mode < 3; mode++) {
+            TestHost host = new TestHost();
+            ViewGroup window = new ViewGroup("window", 0, 0, 1000, 2000);
+            Container stack = new Container("stack", 0, 0, 1000, 2000, host);
+            View under = new View("under", 0, 0, 1000, 2000);
+            Container page = new Container("page", 0, 0, 1000, 2000, host);
+            View bar = new View("bar", 0, 0, 1000, 120);
+            page.addView(bar);
+            stack.addView(under);
+            stack.addView(page);
+            window.addView(stack);
+            host.specs.put(bar, new BackdropMath.Spec(null, 24f));
+            host.ancestors.add(stack);
+            host.ancestors.add(page);
+            Box.covering.add(page);
+
+            stack.updateDisplayListIfDirty();
+            if (mode == 0) stack.visibility = View.GONE;
+            else if (mode == 1) stack.visibility = View.INVISIBLE;
+            else window.visibility = View.GONE;
+            page.matrix.postTranslate(40, 0);
+            if (Backdrop.moved(stack, stack.state)) {
+                throw new AssertionError("hidden mode " + mode + ": moved() must not invalidate hidden container");
+            }
+            // Even if made visible again without redraw, stale cover was cleared.
+            stack.visibility = View.VISIBLE;
+            window.visibility = View.VISIBLE;
+            if (Backdrop.moved(stack, stack.state)) {
+                throw new AssertionError("hidden mode " + mode + ": stale cover was not cleared");
+            }
+            Box.reset();
+        }
+
+        // 2. Zero-size container clears stale state in moved() and returns false.
+        {
+            TestHost host = new TestHost();
+            Container stack = new Container("stack", 0, 0, 1000, 2000, host);
+            View under = new View("under", 0, 0, 1000, 2000);
+            Container page = new Container("page", 0, 0, 1000, 2000, host);
+            View bar = new View("bar", 0, 0, 1000, 120);
+            page.addView(bar);
+            stack.addView(under);
+            stack.addView(page);
+            host.specs.put(bar, new BackdropMath.Spec(null, 24f));
+            host.ancestors.add(stack);
+            host.ancestors.add(page);
+            Box.covering.add(page);
+
+            stack.updateDisplayListIfDirty();
+            stack.width = 0;
+            page.matrix.postTranslate(40, 0);
+            if (Backdrop.moved(stack, stack.state)) {
+                throw new AssertionError("zero-size: moved() must not invalidate collapsed container");
+            }
+            stack.width = 1000;
+            if (Backdrop.moved(stack, stack.state)) {
+                throw new AssertionError("zero-size: stale cover was not cleared");
+            }
+            Box.reset();
+        }
+
+        // 3. drawContainer early returns (zero size, empty children, software canvas, no backdrop) clear stale state.
+        for (int kind = 0; kind < 4; kind++) {
+            TestHost host = new TestHost();
+            Container stack = new Container("stack", 0, 0, 1000, 2000, host);
+            View under = new View("under", 0, 0, 1000, 2000);
+            Container page = new Container("page", 0, 0, 1000, 2000, host);
+            View bar = new View("bar", 0, 0, 1000, 120);
+            page.addView(bar);
+            stack.addView(under);
+            stack.addView(page);
+            host.specs.put(bar, new BackdropMath.Spec(null, 24f));
+            host.ancestors.add(stack);
+            host.ancestors.add(page);
+            Box.covering.add(page);
+
+            stack.updateDisplayListIfDirty();
+            if (kind == 0) {
+                stack.width = 0;
+                stack.invalidate();
+                stack.updateDisplayListIfDirty();
+                stack.width = 1000;
+            } else if (kind == 1) {
+                stack.removeAllViews();
+                stack.invalidate();
+                stack.updateDisplayListIfDirty();
+                stack.addView(under);
+                stack.addView(page);
+            } else if (kind == 2) {
+                Canvas sw = new Canvas();
+                sw.hardwareAccelerated = false;
+                stack.draw(sw);
+            } else {
+                host.ancestors.remove(stack);
+                stack.invalidate();
+                stack.updateDisplayListIfDirty();
+                host.ancestors.add(stack);
+            }
+            page.matrix.postTranslate(40, 0);
+            if (Backdrop.moved(stack, stack.state)) {
+                throw new AssertionError("early return " + kind + ": stale cover survived drawContainer");
+            }
+            Box.reset();
+        }
+
+        // 4. Singular ancestor matrix (scale 0) triggers at most one invalidation, never an infinite loop.
+        {
+            TestHost host = new TestHost();
+            ViewGroup window = new ViewGroup("window", 0, 0, 1000, 2000);
+            Container row = new Container("row", -1000, 0, 3000, 2000, host);
+            View left = new View("left", 0, 0, 1000, 2000);
+            Container shown = new Container("shown", 1000, 0, 1000, 2000, host);
+            View bar = new View("bar", 0, 0, 1000, 120);
+            shown.addView(bar);
+            row.addView(left);
+            row.addView(shown);
+            window.addView(row);
+            host.specs.put(bar, new BackdropMath.Spec(null, 24f));
+            host.ancestors.add(row);
+            host.ancestors.add(shown);
+
+            row.updateDisplayListIfDirty();
+            window.matrix.setScale(0f, 1f);
+            if (!Backdrop.moved(row, row.state)) {
+                throw new AssertionError("singular matrix: expected first moved() to invalidate once");
+            }
+            // If row cannot draw while ancestor has scale 0, subsequent frames must not keep invalidating.
+            if (Backdrop.moved(row, row.state)) {
+                throw new AssertionError("singular matrix: repeated moved() would loop invalidate() every frame");
+            }
+            Box.reset();
+        }
+    }
+
+    /**
+     * When first > 0 and the container bleeds outside its bounds (outer shadow
+     * or outline), drawContainer must still draw the container's background.
+     */
+    private static void testCoverPreservesBleedingContainerBackground() {
+        for (boolean bleeds : new boolean[] {false, true}) {
+            Box.reset();
+            TestHost host = new TestHost();
+            Container stack = new Container("stack", 0, 0, 1000, 2000, host);
+            Drawable bg = new Drawable();
+            stack.background = bg;
+            View under = new View("under", 0, 0, 1000, 2000);
+            Container page = new Container("page", 0, 0, 1000, 2000, host);
+            View bar = new View("bar", 0, 0, 1000, 120);
+            page.addView(bar);
+            stack.addView(under);
+            stack.addView(page);
+            host.specs.put(bar, new BackdropMath.Spec(null, 24f));
+            host.ancestors.add(stack);
+            host.ancestors.add(page);
+            Box.covering.add(page);
+            if (bleeds) Box.bleeding.add(stack);
+
+            RenderNode root = stack.updateDisplayListIfDirty();
+            verifyAcyclic("bleeds " + bleeds, root);
+            if (reaches(root, under.displayList, new IdentityHashMap<>())) {
+                throw new AssertionError("bleeds " + bleeds + ": covered sibling should still be skipped");
+            }
+            int wantDraws = bleeds ? 1 : 0;
+            if (bg.draws != wantDraws) {
+                throw new AssertionError("bleeds " + bleeds + ": container background draws = "
+                        + bg.draws + ", want " + wantDraws);
+            }
+        }
+        Box.reset();
+    }
+
+    /**
+     * Only a container that clips its children (clipChildren or Box.clips) may
+     * skip earlier siblings under a covering child; an unclipped container must
+     * draw them so overflowing content and outer shadows stay visible.
+     */
+    private static void testUnclippedContainerDoesNotSkipEarlierSiblings() {
+        for (boolean boxClips : new boolean[] {false, true}) {
+            Box.reset();
+            TestHost host = new TestHost();
+            Container stack = new Container("stack", 0, 0, 1000, 2000, host);
+            stack.clipChildren = false;
+            View under = new View("under", -50, 0, 1100, 2000);
+            Container page = new Container("page", 0, 0, 1000, 2000, host);
+            View bar = new View("bar", 0, 0, 1000, 120);
+            page.addView(bar);
+            stack.addView(under);
+            stack.addView(page);
+            host.specs.put(bar, new BackdropMath.Spec(null, 24f));
+            host.ancestors.add(stack);
+            host.ancestors.add(page);
+            Box.covering.add(page);
+            if (boxClips) Box.clipping.add(stack);
+
+            RenderNode root = stack.updateDisplayListIfDirty();
+            verifyAcyclic("boxClips " + boxClips, root);
+            boolean underDrawn = reaches(root, under.displayList, new IdentityHashMap<>());
+            if (underDrawn == boxClips) {
+                throw new AssertionError("boxClips " + boxClips + ": earlier sibling was "
+                        + (underDrawn ? "drawn despite Box.clips" : "dropped in unclipped container"));
+            }
+        }
+        Box.reset();
+    }
+
+    /**
+     * hides() compares the covering child against [scrollX, scrollY, scrollX+w, scrollY+h],
+     * matching the container's scrolled viewport.
+     */
+    private static void testCoverAccountsForScrollOffset() {
+        for (boolean aligned : new boolean[] {false, true}) {
+            Box.reset();
+            TestHost host = new TestHost();
+            Container stack = new Container("stack", 0, 0, 1000, 2000, host);
+            stack.scrollX = 500;
+            stack.scrollY = 200;
+            View under = new View("under", 500, 200, 1000, 2000);
+            // When aligned == false, page covers [0,0,1000,2000], missing [1000,1500]x[2000,2200].
+            Container page = new Container("page", aligned ? 500 : 0, aligned ? 200 : 0, 1000, 2000, host);
+            View bar = new View("bar", 0, 0, 1000, 120);
+            page.addView(bar);
+            stack.addView(under);
+            stack.addView(page);
+            host.specs.put(bar, new BackdropMath.Spec(null, 24f));
+            host.ancestors.add(stack);
+            host.ancestors.add(page);
+            Box.covering.add(page);
+
+            RenderNode root = stack.updateDisplayListIfDirty();
+            verifyAcyclic("scroll cover aligned " + aligned, root);
+            boolean underDrawn = reaches(root, under.displayList, new IdentityHashMap<>());
+            if (underDrawn == aligned) {
+                throw new AssertionError("scroll cover aligned " + aligned + ": under sibling was "
+                        + (underDrawn ? "drawn while covered" : "dropped while exposed by scroll"));
+            }
+            if (aligned) {
+                if (Backdrop.moved(stack, stack.state)) {
+                    throw new AssertionError("scroll cover: unmoved scrolled stack reported moved");
+                }
+                stack.scrollX = 550;
+                if (!Backdrop.moved(stack, stack.state)) {
+                    throw new AssertionError("scroll cover: scroll exposing edge did not trigger redraw");
+                }
+            }
+        }
+        Box.reset();
+    }
+
+    /**
+     * An off-screen ViewGroup child whose children are unclipped (and not
+     * clipped by Box.clips) must not be culled, because its descendants may
+     * extend onto the screen; a clipped one is culled as before.
+     */
+    private static void testOffScreenUnclippedViewGroupChild() {
+        for (int mode = 0; mode < 4; mode++) {
+            // mode 0: unclipped ViewGroup -> drawn
+            // mode 1: clipChildren == true ViewGroup -> culled
+            // mode 2: clipChildren == false, Box.clips == true ViewGroup -> culled
+            // mode 3: clipped ViewGroup with Box.bleeds == true -> drawn
+            Box.reset();
+            TestHost host = new TestHost();
+            ViewGroup window = new ViewGroup("window", 0, 0, 1000, 2000);
+            Container row = new Container("row", -1000, 0, 3000, 2000, host);
+            ViewGroup leftGroup = new ViewGroup("left-group", 0, 0, 1000, 2000);
+            leftGroup.clipChildren = (mode == 1 || mode == 3);
+            if (mode == 2) Box.clipping.add(leftGroup);
+            if (mode == 3) Box.bleeding.add(leftGroup);
+            Container shown = new Container("shown", 1000, 0, 1000, 2000, host);
+            View bar = new View("bar", 0, 0, 1000, 120);
+            shown.addView(bar);
+            row.addView(leftGroup);
+            row.addView(shown);
+            window.addView(row);
+            host.specs.put(bar, new BackdropMath.Spec(null, 24f));
+            host.ancestors.add(row);
+            host.ancestors.add(shown);
+
+            RenderNode root = row.updateDisplayListIfDirty();
+            verifyAcyclic("offscreen group mode " + mode, root);
+            boolean drawn = reaches(root, leftGroup.displayList, new IdentityHashMap<>());
+            boolean wantDrawn = (mode == 0 || mode == 3);
+            if (drawn != wantDrawn) {
+                throw new AssertionError("offscreen group mode " + mode + ": drawn = " + drawn + ", want " + wantDrawn);
+            }
+        }
+        Box.reset();
     }
 
     private static RenderNode find(RenderNode node, String prefix, IdentityHashMap<RenderNode, Boolean> seen) {

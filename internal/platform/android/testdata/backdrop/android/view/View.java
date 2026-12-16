@@ -8,6 +8,7 @@ import android.graphics.drawable.Drawable;
 
 public class View {
     public static final int VISIBLE = 0;
+    public static final int INVISIBLE = 4;
     public static final int GONE = 8;
 
     public final String tag;
@@ -40,6 +41,12 @@ public class View {
     public int getScrollX() { return scrollX; }
     public int getScrollY() { return scrollY; }
     public int getVisibility() { return visibility; }
+    public boolean isShown() {
+        for (View v = this; v != null; v = v.parent) {
+            if (v.visibility != VISIBLE) return false;
+        }
+        return true;
+    }
     public float getAlpha() { return alpha; }
     public float getZ() { return z; }
     public Matrix getMatrix() { return matrix; }

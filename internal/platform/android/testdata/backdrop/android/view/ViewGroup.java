@@ -17,6 +17,11 @@ public class ViewGroup extends View {
         child.parent = this;
     }
 
+    public void removeAllViews() {
+        for (View child : children) child.parent = null;
+        children.clear();
+    }
+
     public int getChildCount() { return children.size(); }
 
     public View getChildAt(int index) { return children.get(index); }

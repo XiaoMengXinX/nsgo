@@ -2,6 +2,9 @@ package dev.oneo.nsgo;
 
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
+import android.view.View;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -17,6 +20,7 @@ import java.util.List;
 public final class BoxCheck {
     public static void main(String[] args) throws IOException {
         checkDraw();
+        checkCoversAndBleeds();
         DataInputStream in = new DataInputStream(new BufferedInputStream(System.in));
         try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(System.out))) {
             int cases = in.readInt();
@@ -232,5 +236,135 @@ public final class BoxCheck {
         draws = draw(animBorder, 100, 40);
         checkBounds("animated border fill", draws.get(0), 3, 3, 97, 37);
         check(draws.get(1).color == 0xff7f7fff, "animated border rim color: " + Integer.toHexString(draws.get(1).color));
+    }
+
+    private static View boxedView(Look look, Look applied) {
+        Box box = new Box();
+        box.decorate(look);
+        if (applied != null) box.recordApplied(applied, 1f, 0f, false);
+        View v = new View();
+        v.background = box;
+        return v;
+    }
+
+    private static void checkCoversAndBleeds() {
+        // Plain opaque square Box covers and does not bleed.
+        Look opaqueSquare = new Look();
+        opaqueSquare.background = 0xffffffff;
+        View v = boxedView(opaqueSquare, opaqueSquare);
+        check(Box.covers(v), "opaque square should cover");
+        check(!Box.bleeds(v), "opaque square should not bleed");
+        check(!Box.clips(v), "unclipped box should not clip");
+
+        // Box wrapped inside a LayerDrawable (e.g. under-content ripple) still resolves.
+        View layered = new View();
+        layered.background = new LayerDrawable(new Drawable[] {v.background, new Drawable() {}});
+        check(Box.covers(layered), "LayerDrawable wrapping opaque square Box should cover");
+        check(!Box.bleeds(layered), "LayerDrawable wrapping plain Box should not bleed");
+
+        // No background or non-Box background.
+        View plain = new View();
+        check(!Box.covers(plain) && !Box.bleeds(plain), "no background must neither cover nor bleed");
+        plain.background = new Drawable() {};
+        check(!Box.covers(plain) && !Box.bleeds(plain), "non-Box drawable must neither cover nor bleed");
+
+        // Translucent fill does not cover.
+        Look translucent = new Look();
+        translucent.background = 0x80ffffff;
+        check(!Box.covers(boxedView(translucent, translucent)), "translucent fill must not cover");
+
+        // Rounded corners do not cover.
+        Look rounded = new Look();
+        rounded.background = 0xffffffff;
+        rounded.radius = 8f;
+        check(!Box.covers(boxedView(rounded, rounded)), "rounded box must not cover");
+
+        Look perCorner = new Look();
+        perCorner.background = 0xffffffff;
+        perCorner.corners = new float[] {4f, 0f, 0f, 0f};
+        check(!Box.covers(boxedView(perCorner, perCorner)), "per-corner rounded box must not cover");
+
+        // View alpha < 1 or non-NONE layer type does not cover.
+        View faded = boxedView(opaqueSquare, opaqueSquare);
+        faded.alpha = 0.9f;
+        check(!Box.covers(faded), "alpha < 1 view must not cover");
+
+        View hwLayer = boxedView(opaqueSquare, opaqueSquare);
+        hwLayer.layerType = View.LAYER_TYPE_HARDWARE;
+        check(!Box.covers(hwLayer), "hardware layer view must not cover");
+
+        // Applied filters / blend mode prevent covers and cause bleeds.
+        Look blurred = new Look();
+        blurred.background = 0xffffffff;
+        blurred.blur = 4f;
+        View blurredView = boxedView(blurred, blurred);
+        check(!Box.covers(blurredView), "blurred view must not cover");
+        check(Box.bleeds(blurredView), "blurred view must bleed");
+
+        Look blended = new Look();
+        blended.background = 0xffffffff;
+        blended.blend = 1;
+        View blendedView = boxedView(blended, blended);
+        check(!Box.covers(blendedView), "blended view must not cover");
+        check(Box.bleeds(blendedView), "blended view must bleed");
+
+        Look colorFiltered = new Look();
+        colorFiltered.background = 0xffffffff;
+        colorFiltered.colorMatrix = new float[20];
+        View cfView = boxedView(colorFiltered, colorFiltered);
+        check(!Box.covers(cfView), "color-filtered view must not cover");
+        check(Box.bleeds(cfView), "color-filtered view must bleed");
+
+        Look dropShadowed = new Look();
+        dropShadowed.background = 0xffffffff;
+        dropShadowed.dropShadow = new Look.Shadow();
+        dropShadowed.dropShadow.color = 0x80000000;
+        View dsView = boxedView(dropShadowed, dropShadowed);
+        check(!Box.covers(dsView), "drop-shadowed view must not cover");
+        check(Box.bleeds(dsView), "drop-shadowed view must bleed");
+
+        // Outer shadow bleeds; transparent outer shadow or inset shadow does not.
+        Look outerShadow = new Look();
+        outerShadow.background = 0xffffffff;
+        Look.Shadow sh = new Look.Shadow();
+        sh.color = 0x40000000;
+        sh.dy = 4f;
+        outerShadow.shadows = new Look.Shadow[] {sh};
+        View osView = boxedView(outerShadow, outerShadow);
+        check(Box.covers(osView), "opaque square with outer shadow still covers interior");
+        check(Box.bleeds(osView), "outer shadow must bleed");
+
+        Look insetShadow = new Look();
+        insetShadow.background = 0xffffffff;
+        Look.Shadow ish = new Look.Shadow();
+        ish.color = 0x40000000;
+        ish.inset = true;
+        insetShadow.shadows = new Look.Shadow[] {ish};
+        check(!Box.bleeds(boxedView(insetShadow, insetShadow)), "inset shadow alone must not bleed");
+
+        Look clearShadow = new Look();
+        clearShadow.background = 0xffffffff;
+        Look.Shadow csh = new Look.Shadow();
+        csh.color = 0x00000000;
+        clearShadow.shadows = new Look.Shadow[] {csh};
+        check(!Box.bleeds(boxedView(clearShadow, clearShadow)), "transparent outer shadow must not bleed");
+
+        // Outline bleeds; zero-width or clear outline does not.
+        Look outlined = new Look();
+        outlined.background = 0xffffffff;
+        outlined.outline = new Look.Outline();
+        outlined.outline.width = 2f;
+        outlined.outline.color = 0xff000000;
+        View olView = boxedView(outlined, outlined);
+        check(Box.covers(olView), "opaque square with outline still covers interior");
+        check(Box.bleeds(olView), "visible outline must bleed");
+
+        // Box.clips reflects box.clip or view.getClipToOutline().
+        Box clipBox = (Box) v.background;
+        clipBox.clip = true;
+        check(Box.clips(v), "box.clip should make Box.clips true");
+        clipBox.clip = false;
+        v.clipToOutline = true;
+        check(Box.clips(v), "clipToOutline should make Box.clips true");
     }
 }

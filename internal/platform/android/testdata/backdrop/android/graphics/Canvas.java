@@ -5,9 +5,11 @@ import java.util.List;
 
 public class Canvas {
     public final List<RenderNode> drawnNodes = new ArrayList<>();
+    public boolean hardwareAccelerated = true;
+    public float scaleX = 1f, scaleY = 1f;
     private int depth;
 
-    public boolean isHardwareAccelerated() { return true; }
+    public boolean isHardwareAccelerated() { return hardwareAccelerated; }
 
     public int save() { return depth++; }
 
@@ -21,7 +23,10 @@ public class Canvas {
 
     public void translate(float dx, float dy) {}
 
-    public void scale(float sx, float sy) {}
+    public void scale(float sx, float sy) {
+        scaleX *= sx;
+        scaleY *= sy;
+    }
 
     public boolean clipPath(Path path) { return true; }
 
