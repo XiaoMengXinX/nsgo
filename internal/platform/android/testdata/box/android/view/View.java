@@ -15,6 +15,7 @@ public class View {
     public boolean getClipToOutline() { return false; }
     public int getWidth() { return 0; }
     public int getHeight() { return 0; }
+    public float getAlpha() { return alpha; }
     public void setAlpha(float alpha) { this.alpha = alpha; alphaCalls++; }
     public void setElevation(float elevation) {}
     public void setOutlineAmbientShadowColor(int color) {}

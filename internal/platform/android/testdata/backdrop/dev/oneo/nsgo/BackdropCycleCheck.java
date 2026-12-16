@@ -61,6 +61,7 @@ public final class BackdropCycleCheck {
         testInheritedDropOnDirectInvalidation();
         testSiblingVisibilityShiftWithCachedDescendant();
         testForwardContainerBackgroundPreservesCachedSegment();
+        testOpaqueContainerStartsItsBackdrops();
         System.out.println("ok");
     }
 
@@ -173,6 +174,58 @@ public final class BackdropCycleCheck {
         scrollerHost.background = null;
         Backdrop.forwardContainerBackground(scrollerHost, scrollerHost.state, content);
         verifyAcyclic("forward frame 2", content.displayList);
+    }
+
+    /**
+     * A page drawn over another blurs what lies under its bar only when its
+     * background lets that show: an opaque page starts its backdrops from its
+     * own background, so the blur no longer draws the page beneath.
+     */
+    private static void testOpaqueContainerStartsItsBackdrops() {
+        for (boolean opaque : new boolean[] {false, true}) {
+            TestHost host = new TestHost();
+            Container stack = new Container("stack", 0, 0, 1000, 2000, host);
+            View under = new View("under", 0, 0, 1000, 2000);
+            Container page = new Container("page", 0, 0, 1000, 2000, host);
+            View bar = new View("bar", 0, 0, 1000, 120);
+            page.addView(bar);
+            stack.addView(under);
+            stack.addView(page);
+            host.specs.put(bar, new BackdropMath.Spec(null, 24f));
+            host.ancestors.add(stack);
+            host.ancestors.add(page);
+            Box.covering.clear();
+            if (opaque) Box.covering.add(page);
+
+            RenderNode root = stack.updateDisplayListIfDirty();
+            verifyAcyclic("opaque " + opaque, root);
+            RenderNode blur = find(root, "nsgo-backdrop-blur", new IdentityHashMap<>());
+            if (blur == null) throw new AssertionError("opaque " + opaque + ": no blur recorded");
+            if (reaches(blur, under.displayList, new IdentityHashMap<>()) == opaque) {
+                throw new AssertionError("opaque " + opaque + ": the bar's blur "
+                        + (opaque ? "still draws" : "lost") + " the page under its container");
+            }
+        }
+        Box.covering.clear();
+    }
+
+    private static RenderNode find(RenderNode node, String prefix, IdentityHashMap<RenderNode, Boolean> seen) {
+        if (seen.put(node, true) != null) return null;
+        if (node.name.startsWith(prefix)) return node;
+        for (RenderNode child : node.children) {
+            RenderNode found = find(child, prefix, seen);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    private static boolean reaches(RenderNode node, RenderNode target, IdentityHashMap<RenderNode, Boolean> seen) {
+        if (node == target) return true;
+        if (seen.put(node, true) != null) return false;
+        for (RenderNode child : node.children) {
+            if (reaches(child, target, seen)) return true;
+        }
+        return false;
     }
 
     private static void verifyAcyclic(String label, RenderNode root) {

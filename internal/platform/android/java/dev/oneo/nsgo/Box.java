@@ -89,6 +89,13 @@ final class Box extends GradientDrawable {
         return null;
     }
 
+    /** Whether view's own background hides everything behind it: an opaque, square, normally blended fill over the whole view. */
+    static boolean covers(View view) {
+        Box box = background(view);
+        return box != null && view.getAlpha() >= 1f && (box.look.background >>> 24) == 0xff
+                && !box.look.rounded() && box.look.blend == 0;
+    }
+
     /** The logical clip, also used by hit testing once the render node stays unclipped. */
     static boolean clips(View view) {
         Box box = background(view);

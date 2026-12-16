@@ -162,7 +162,7 @@ final class Backdrop {
         }
 
         static Object forwardContainerBackground(ViewGroup container, State state, View child) {
-            Source inherited = state.inherited;
+            Source inherited = Box.covers(container) ? null : state.inherited;
             Drawable bg = container.getBackground();
             if (bg == null) {
                 return inherited != null ? forward(inherited, child) : null;
@@ -244,7 +244,10 @@ final class Backdrop {
             state.drawing = true;
             try {
                 RectF accumBounds = new RectF(0, 0, w, h);
-                Source inherited = state.inherited;
+                // An opaque background hides what the ancestors drew before the
+                // container, so the backdrops inside start from it rather than
+                // blur, on every frame, pages that cannot be seen.
+                Source inherited = Box.covers(container) ? null : state.inherited;
                 if (inherited != null) {
                     RectF mapped = new RectF();
                     inherited.toLocal.mapRect(mapped, inherited.bounds);
