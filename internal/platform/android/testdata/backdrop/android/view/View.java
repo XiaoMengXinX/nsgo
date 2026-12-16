@@ -44,6 +44,13 @@ public class View {
     public Matrix getMatrix() { return matrix; }
     public Drawable getBackground() { return background; }
     public boolean getClipToOutline() { return clipToOutline; }
+    /** The part of the view on screen in its own coordinates, set by a test; null shows all of it. */
+    public android.graphics.Rect shown;
+    public boolean getLocalVisibleRect(android.graphics.Rect r) {
+        if (shown == null) r.set(0, 0, width, height);
+        else r.set(shown.left, shown.top, shown.right, shown.bottom);
+        return !r.isEmpty();
+    }
     public long getDrawingTime() { return 0; }
 
     public void draw(Canvas canvas) {

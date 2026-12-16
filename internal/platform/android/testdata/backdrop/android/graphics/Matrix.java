@@ -12,6 +12,11 @@ public class Matrix {
         }
     }
 
+    public void set(Matrix src) {
+        tx = src.tx;
+        ty = src.ty;
+    }
+
     public boolean isIdentity() { return tx == 0 && ty == 0; }
 
     public boolean postTranslate(float dx, float dy) {

@@ -1,3 +1,3 @@
 ### Fixed
 
-- Keep Android backdrop filters from redrawing, on every frame, what a view with an opaque background hides, such as the pages under a pushed page (#4764 by @XiaoMengXinX).
+- Keep Android backdrop filters from redrawing, on every frame, what a view with an opaque background hides, such as the pages under a pushed page, and what lies off screen, such as a pager's other pages (#4764 by @XiaoMengXinX).

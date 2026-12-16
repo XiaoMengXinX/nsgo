@@ -115,6 +115,10 @@ final class Backdrop {
             final Path tempPath = new Path();
             final Rect tempBounds = new Rect();
             final RectF tempRect = new RectF();
+            /** The part of the container on screen and a child's bounds in it, for leaving out children off screen. */
+            final Rect shown = new Rect();
+            final RectF childBounds = new RectF();
+            final Matrix childMatrix = new Matrix();
 
             // Each draw pass records into fresh RenderNodes rather than pooling
             // across frames: an un-invalidated descendant keeps a cached
@@ -239,10 +243,14 @@ final class Backdrop {
                     break;
                 }
             }
+            // Children wholly off screen, such as a pager's other pages, would
+            // still be recorded into what every blur here draws.
+            boolean cull = container.getLocalVisibleRect(state.shown);
+            if (cull) state.shown.offset(container.getScrollX(), container.getScrollY());
             int lastNeed = -1;
             for (int oi = first; oi < count; oi++) {
                 View child = container.getChildAt(order[oi]);
-                if (child.getVisibility() == View.VISIBLE
+                if (child.getVisibility() == View.VISIBLE && !(cull && offScreen(child, state))
                         && (host.backdrop(child) != null || host.hasBackdropDescendant(child))) {
                     lastNeed = oi;
                 }
@@ -279,7 +287,7 @@ final class Backdrop {
 
                 for (int oi = first; oi < count; oi++) {
                     View child = container.getChildAt(order[oi]);
-                    if (child.getVisibility() != View.VISIBLE) continue;
+                    if (child.getVisibility() != View.VISIBLE || cull && offScreen(child, state)) continue;
                     BackdropMath.Spec spec = host.backdrop(child);
                     boolean needsBlur = spec != null && spec.active();
                     boolean needsDesc = host.hasBackdropDescendant(child);
@@ -437,6 +445,17 @@ final class Backdrop {
             } finally {
                 state.drawing = false;
             }
+        }
+
+        /** Whether child lies wholly outside the part of its container on screen, state.shown. */
+        private static boolean offScreen(View child, State state) {
+            RectF b = state.childBounds;
+            b.set(0, 0, child.getWidth(), child.getHeight());
+            state.childMatrix.set(child.getMatrix());
+            state.childMatrix.postTranslate(child.getLeft(), child.getTop());
+            state.childMatrix.mapRect(b);
+            Rect s = state.shown;
+            return b.right <= s.left || b.left >= s.right || b.bottom <= s.top || b.top >= s.bottom;
         }
 
         /** Whether child, untransformed and opaque, covers the w by h container it lies in. */

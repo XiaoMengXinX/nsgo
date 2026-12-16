@@ -63,6 +63,7 @@ public final class BackdropCycleCheck {
         testForwardContainerBackgroundPreservesCachedSegment();
         testOpaqueContainerStartsItsBackdrops();
         testCoveredSiblingsAreNotDrawn();
+        testOffScreenChildrenAreNotDrawn();
         System.out.println("ok");
     }
 
@@ -245,6 +246,38 @@ public final class BackdropCycleCheck {
             }
         }
         Box.covering.clear();
+    }
+
+    /**
+     * A pager shows one of its pages: the pages off screen beside it are left
+     * out of what the shown page's blur draws, and the shown one is drawn.
+     */
+    private static void testOffScreenChildrenAreNotDrawn() {
+        TestHost host = new TestHost();
+        Container row = new Container("row", 0, 0, 3000, 2000, host);
+        View left = new View("left-page", 0, 0, 1000, 2000);
+        Container shownPage = new Container("shown-page", 1000, 0, 1000, 2000, host);
+        View list = new View("list", 0, 0, 1000, 2000);
+        View bar = new View("filters", 0, 0, 1000, 120);
+        View right = new View("right-page", 2000, 0, 1000, 2000);
+        shownPage.addView(list);
+        shownPage.addView(bar);
+        row.addView(left);
+        row.addView(shownPage);
+        row.addView(right);
+        host.specs.put(bar, new BackdropMath.Spec(null, 24f));
+        host.ancestors.add(row);
+        host.ancestors.add(shownPage);
+        row.shown = new android.graphics.Rect(1000, 0, 2000, 2000);
+
+        RenderNode root = row.updateDisplayListIfDirty();
+        verifyAcyclic("off screen", root);
+        if (reaches(root, left.displayList, new IdentityHashMap<>()) || reaches(root, right.displayList, new IdentityHashMap<>())) {
+            throw new AssertionError("off screen: a page beside the shown one is drawn");
+        }
+        if (!reaches(root, list.displayList, new IdentityHashMap<>())) {
+            throw new AssertionError("off screen: the shown page lost its list");
+        }
     }
 
     private static RenderNode find(RenderNode node, String prefix, IdentityHashMap<RenderNode, Boolean> seen) {
