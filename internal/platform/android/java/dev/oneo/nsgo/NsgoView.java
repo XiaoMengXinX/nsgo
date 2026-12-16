@@ -452,7 +452,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
      */
     private final ViewTreeObserver.OnPreDrawListener backdropMoves = () -> {
         for (ViewGroup g : backdropAncestors) {
-            if (Backdrop.moved(g, backdropStateOf(g))) g.invalidate();
+            if (Backdrop.moved(g, backdropStateOf(g))) redrawBackdrops(g);
         }
         return true;
     };
@@ -651,7 +651,26 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         else backdropNodes.remove(n);
         if (had != (spec != null)) updateBackdropAncestors();
         ViewParent p = n.view.getParent();
-        if (p instanceof ViewGroup) ((ViewGroup) p).invalidate();
+        if (p instanceof ViewGroup) {
+            ((ViewGroup) p).invalidate();
+            redrawBackdrops(p.getParent());
+        }
+    }
+
+    /**
+     * Redraws p and the backdrop containers above it, up to one with an opaque
+     * background. A container draws the source its backdrops blur only while
+     * its parent hands it down (Backdrop.setInherited), so one that redrew
+     * alone would blur none of what lies behind it, as a bar restyled over a
+     * list does. An opaque container starts its source from its own
+     * background, so the containers above it need not draw again.
+     */
+    private void redrawBackdrops(ViewParent p) {
+        while (p instanceof ViewGroup && backdropAncestors.contains(p)) {
+            ((ViewGroup) p).invalidate();
+            if (p == this || Box.covers((View) p)) break;
+            p = p.getParent();
+        }
     }
 
     /** Rebuilds the set of containers holding a backdrop-filtered descendant, letting the new ones draw and releasing what those that no longer hold one kept. */
@@ -5427,7 +5446,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         if (!backdropAncestors.isEmpty()) {
             // A container records what is behind its backdrop children as it draws, so a sibling that moves or changes redraws it.
             ViewParent p = n.view.getParent();
-            if (p instanceof ViewGroup && backdropAncestors.contains(p)) ((ViewGroup) p).invalidate();
+            redrawBackdrops(p);
         }
     }
 
@@ -9382,7 +9401,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                         if (n.children != null && backdropAncestors.contains(n.children)) n.children.invalidate();
                     }
                     ViewParent p = n.view.getParent();
-                    if (p instanceof ViewGroup && backdropAncestors.contains(p)) ((ViewGroup) p).invalidate();
+                    redrawBackdrops(p);
                 }
                 scrollEvent(Protocol.EVENT_SCROLL, x, y, zoom);
                 if (measuring) {
