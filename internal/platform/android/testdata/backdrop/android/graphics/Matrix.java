@@ -12,6 +12,8 @@ public class Matrix {
         }
     }
 
+    public boolean isIdentity() { return tx == 0 && ty == 0; }
+
     public boolean postTranslate(float dx, float dy) {
         tx += dx;
         ty += dy;

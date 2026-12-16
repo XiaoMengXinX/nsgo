@@ -62,6 +62,7 @@ public final class BackdropCycleCheck {
         testSiblingVisibilityShiftWithCachedDescendant();
         testForwardContainerBackgroundPreservesCachedSegment();
         testOpaqueContainerStartsItsBackdrops();
+        testCoveredSiblingsAreNotDrawn();
         System.out.println("ok");
     }
 
@@ -204,6 +205,43 @@ public final class BackdropCycleCheck {
             if (reaches(blur, under.displayList, new IdentityHashMap<>()) == opaque) {
                 throw new AssertionError("opaque " + opaque + ": the bar's blur "
                         + (opaque ? "still draws" : "lost") + " the page under its container");
+            }
+        }
+        Box.covering.clear();
+    }
+
+    /**
+     * A page that covers the stack hides the page under it, whose own
+     * backdrops then go undrawn; while the page still slides in, the one
+     * under it shows and is drawn.
+     */
+    private static void testCoveredSiblingsAreNotDrawn() {
+        for (boolean sliding : new boolean[] {false, true}) {
+            TestHost host = new TestHost();
+            BackdropMath.Spec blur = new BackdropMath.Spec(null, 24f);
+            Container stack = new Container("stack", 0, 0, 1000, 2000, host);
+            Container under = new Container("under", 0, 0, 1000, 2000, host);
+            View underBar = new View("under-bar", 0, 0, 1000, 120);
+            Container page = new Container("page", 0, 0, 1000, 2000, host);
+            View bar = new View("bar", 0, 0, 1000, 120);
+            under.addView(underBar);
+            page.addView(bar);
+            stack.addView(under);
+            stack.addView(page);
+            host.specs.put(underBar, blur);
+            host.specs.put(bar, blur);
+            host.ancestors.add(stack);
+            host.ancestors.add(under);
+            host.ancestors.add(page);
+            Box.covering.clear();
+            Box.covering.add(page);
+            if (sliding) page.matrix.postTranslate(300, 0);
+
+            RenderNode root = stack.updateDisplayListIfDirty();
+            verifyAcyclic("sliding " + sliding, root);
+            if (reaches(root, under.displayList, new IdentityHashMap<>()) != sliding) {
+                throw new AssertionError("sliding " + sliding + ": the page under the top one is "
+                        + (sliding ? "missing while it shows" : "drawn while hidden"));
             }
         }
         Box.covering.clear();

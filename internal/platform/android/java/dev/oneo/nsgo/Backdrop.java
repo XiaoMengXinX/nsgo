@@ -228,8 +228,19 @@ final class Backdrop {
                 return;
             }
             int[] order = childOrder(container, count);
+            // Children under one that hides the whole container cannot be
+            // seen: drawing them would still run their own backdrops on every
+            // frame, such as those of the pages under a pushed page.
+            int first = 0;
+            for (int oi = count - 1; oi > 0; oi--) {
+                View child = container.getChildAt(order[oi]);
+                if (child.getVisibility() == View.VISIBLE && hides(child, w, h)) {
+                    first = oi;
+                    break;
+                }
+            }
             int lastNeed = -1;
-            for (int oi = 0; oi < count; oi++) {
+            for (int oi = first; oi < count; oi++) {
                 View child = container.getChildAt(order[oi]);
                 if (child.getVisibility() == View.VISIBLE
                         && (host.backdrop(child) != null || host.hasBackdropDescendant(child))) {
@@ -247,7 +258,7 @@ final class Backdrop {
                 // An opaque background hides what the ancestors drew before the
                 // container, so the backdrops inside start from it rather than
                 // blur, on every frame, pages that cannot be seen.
-                Source inherited = Box.covers(container) ? null : state.inherited;
+                Source inherited = first > 0 || Box.covers(container) ? null : state.inherited;
                 if (inherited != null) {
                     RectF mapped = new RectF();
                     inherited.toLocal.mapRect(mapped, inherited.bounds);
@@ -263,10 +274,10 @@ final class Backdrop {
                 RenderNode accumulated = null;
                 RenderNode openSeg = State.newSegment(w, h);
                 RecordingCanvas rc = openSeg.beginRecording();
-                drawBackground(container, rc);
+                if (first == 0) drawBackground(container, rc);
                 rc.enableZ();
 
-                for (int oi = 0; oi < count; oi++) {
+                for (int oi = first; oi < count; oi++) {
                     View child = container.getChildAt(order[oi]);
                     if (child.getVisibility() != View.VISIBLE) continue;
                     BackdropMath.Spec spec = host.backdrop(child);
@@ -426,6 +437,13 @@ final class Backdrop {
             } finally {
                 state.drawing = false;
             }
+        }
+
+        /** Whether child, untransformed and opaque, covers the w by h container it lies in. */
+        private static boolean hides(View child, int w, int h) {
+            return child.getMatrix().isIdentity() && child.getLeft() <= 0 && child.getTop() <= 0
+                    && child.getLeft() + child.getWidth() >= w && child.getTop() + child.getHeight() >= h
+                    && Box.covers(child);
         }
 
         private static void drawBackground(ViewGroup container, Canvas canvas) {
