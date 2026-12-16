@@ -21,6 +21,8 @@ public class Canvas {
 
     public void translate(float dx, float dy) {}
 
+    public void scale(float sx, float sy) {}
+
     public boolean clipPath(Path path) { return true; }
 
     public boolean clipRect(int left, int top, int right, int bottom) { return true; }

@@ -348,14 +348,25 @@ final class Backdrop {
                                 blurLeft = src[0];
                                 blurTop = src[1];
                                 int bw = src[2] - src[0], bh = src[3] - src[1];
-                                RenderEffect effect = createEffect(spec.blur, spec.colorMatrix);
+                                // A wide blur keeps no detail finer than a few pixels, so it
+                                // blurs the backdrop drawn at a fraction of its size, which
+                                // the outer node scales back up.
+                                int down = BackdropMath.downsample(spec.blur);
+                                RenderEffect effect = createEffect(spec.blur / down, spec.colorMatrix);
                                 if (effect != null) {
-                                    childBlur = State.newBlur(bw, bh);
-                                    childBlur.setAlpha(child.getAlpha());
-                                    childBlur.setRenderEffect(effect);
-                                    RecordingCanvas bc = childBlur.beginRecording();
+                                    int sw = (bw + down - 1) / down, sh = (bh + down - 1) / down;
+                                    RenderNode blurred = State.newBlur(sw, sh);
+                                    blurred.setRenderEffect(effect);
+                                    RecordingCanvas bc = blurred.beginRecording();
+                                    bc.scale(1f / down, 1f / down);
                                     bc.translate(-blurLeft, -blurTop);
                                     bc.drawRenderNode(accumulated);
+                                    blurred.endRecording();
+                                    childBlur = State.newBlur(bw, bh);
+                                    childBlur.setAlpha(child.getAlpha());
+                                    RecordingCanvas oc = childBlur.beginRecording();
+                                    oc.scale(down, down);
+                                    oc.drawRenderNode(blurred);
                                     childBlur.endRecording();
                                 }
                             }

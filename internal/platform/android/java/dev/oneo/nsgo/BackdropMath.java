@@ -59,4 +59,13 @@ final class BackdropMath {
         if (srcRight <= srcLeft || srcBottom <= srcTop) return null;
         return new int[] {srcLeft, srcTop, srcRight, srcBottom};
     }
+
+    /**
+     * How many times smaller a blur of radius blur (pixels) draws its source:
+     * one pixel per 16 of radius, at most 4, so the downsampled blur still
+     * spans 16 pixels or more and shows no stepping.
+     */
+    static int downsample(float blur) {
+        return Math.max(1, Math.min(4, (int) (blur / 16)));
+    }
 }
