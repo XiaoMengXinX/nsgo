@@ -64,3 +64,57 @@ core.View{
 - 手机和 Web 忽略它。
 
 用 `app.DragFilesOut("id:recording", core.DragCopied)` 测试。
+
+## 跨窗口拖动值
+
+在桌面平台上（Linux X11/Wayland、macOS 以及 Windows OLE），应用在自己的指针手势越过阈值后调用 `desktop.StartDrag` 启动原生拖放会话，目标视图通过 `Desktop.OnValueDrop` 接收：
+
+```go
+// 窗口 1 中的源视图：在自己的手势中启动拖放会话
+core.View{
+	TestID: "tab-1",
+	OnMouseDown: func(e core.MouseButtonEvent) {
+		if e.Button == core.MouseButtonLeft {
+			startPress(tab, e.PagePosition)
+		}
+	},
+	OnMouseMove: func(e core.MouseEvent) {
+		if pastThreshold(e.PagePosition) {
+			_, err := desktop.StartDrag(cx, desktop.DragOptions{
+				Type:    "myapp.tab",
+				Data:    []byte(tab.ID),
+				Value:   tab,
+				Actions: desktop.DragActionMove,
+				Image:   tabPreviewImage(tab),
+				Hotspot: core.Point{X: 16, Y: 12},
+				OnEnd: func(res desktop.DragResult) {
+					if res.Reason == desktop.DragEndNoTarget {
+						tearOffWindow(tab)
+					}
+				},
+			})
+			handleErr(err)
+		}
+	},
+	Children: []core.Node{core.Text{Content: tab.Title}},
+}
+
+// 同一窗口或另一窗口中的目标视图
+core.View{
+	TestID: "tabbar",
+	Desktop: core.DesktopViewProps{
+		DropValueTypes:   []string{"myapp.tab"},
+		DropValueActions: core.DragActionMove,
+		OnValueDragEnter: func(e core.ValueDropEvent) { showSlot(e.Value, e.Position) },
+		OnValueDragMove:  func(e core.ValueDropEvent) { showSlot(e.Value, e.Position) },
+		OnValueDragLeave: func(core.ValueDropEvent) { clearSlot() },
+		OnValueDrop:      func(e core.ValueDropEvent) { moveTabHere(e.Value, e.Data, e.Position) },
+	},
+}
+```
+
+- `desktop.StartDrag` 返回带有 `ID()` 和 `Cancel()` 的 `*desktop.DragSession`；在不支持的目标（移动端、Web、模拟环境和非窗口作用域）上返回 `desktop.ErrDragUnsupported`，`Type` 为空时返回 `desktop.ErrDragInvalid`。可用 `desktop.CanStartDrag(cx)` 提前检查。
+- `DragOptions.OnEnd` 归会话所有而非源视图：即使放下时删除源视图或关闭源窗口，它仍会恰好触发一次。`DragResult` 同时包含 `Operation` 与 `Reason`（`DragEndCompleted`、`DragEndNoTarget`、`DragEndCancelled`、`DragEndFailed`），可区分 Escape 取消与拖到无目标区域松手。在 Windows OLE 上，`DoDragDrop` 在 UI 线程上运行模态消息循环（仍会分发窗口更新）；外部目标在 `Drop` 中返回 `DROPEFFECT_NONE` 拒绝时报告 `DragEndNoTarget`，而 Escape、右键取消、失去捕获和 `Cancel()` 报告 `DragEndCancelled`。
+- 进程内拖动（同窗口或跨窗口）在进入、移动和放下时都会同步带上 `SessionID`、`Data` 和 `Value`；跨进程拖动仅在放下时携带 `Data`（`SessionID == 0` 且 `Value == nil`）。
+- `Actions` 默认为 `DragActionCopy`；仅支持单一操作时直接传入对应标志（如 `DragActionMove`）。`DropValueTypes` 过滤类型，`DropValueActions` 限制可接受的操作。
+- 在无头测试中触发应用手势后，通过 `app.ValueDrag()`（`MoveTo`、`MoveToPoint`、`Leave`、`DropOn`、`DropAt`、`DropOutside`、`Cancel`、`Fail`）或 `app.DropValue` 进行测试。

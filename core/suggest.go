@@ -35,10 +35,12 @@ type Suggest struct {
 	cx   *Scope
 	opts SuggestOptions
 
-	open    *Signal[bool]
-	trigger *Signal[string]
-	query   *Signal[string]
-	anchor  *Signal[Bounds]
+	open             *Signal[bool]
+	trigger          *Signal[string]
+	query            *Signal[string]
+	anchor           *Signal[Bounds]
+	activeDescendant *Signal[*Ref]
+	controls         *Signal[[]*Ref]
 	// focused and composing follow the field's keyboard focus and an input method's composition in it: a query is open only while the field has the focus, and a list takes no keys while something composes.
 	focused, composing *Signal[bool]
 
@@ -56,6 +58,7 @@ type Suggest struct {
 func NewSuggest(cx *Scope, o SuggestOptions) *Suggest {
 	o.Triggers = suggestTriggers(o.Triggers)
 	return &Suggest{cx: cx, opts: o, open: NewSignal(cx, false), trigger: NewSignal(cx, ""), query: NewSignal(cx, ""), anchor: NewSignal(cx, Bounds{}),
+		activeDescendant: NewSignal[*Ref](cx, nil), controls: NewSignalFunc[[]*Ref](cx, nil, slices.Equal[[]*Ref]),
 		focused: NewSignal(cx, false), composing: NewSignal(cx, false), dismissed: -1}
 }
 
@@ -73,6 +76,42 @@ func (s *Suggest) Anchor() Bounds { return s.anchor.Get() }
 
 // Composing reports whether an input method composes in the field, when a list leaves the keys to it.
 func (s *Suggest) Composing() bool { return s != nil && s.composing.Get() }
+
+// ActiveDescendant returns the highlighted suggestion option's ref reported by
+// the attached suggestion list, or nil when none is active.
+func (s *Suggest) ActiveDescendant() *Ref {
+	if s == nil {
+		return nil
+	}
+	return s.activeDescendant.Get()
+}
+
+// SetActiveDescendant updates the active suggestion option's ref reported to
+// the field attached to s.
+func (s *Suggest) SetActiveDescendant(ref *Ref) {
+	if s == nil {
+		return
+	}
+	s.activeDescendant.Set(ref)
+}
+
+// Controls returns the refs of the suggestion popup elements controlled by the
+// field attached to s, in declared order.
+func (s *Suggest) Controls() []*Ref {
+	if s == nil {
+		return nil
+	}
+	return s.controls.Get()
+}
+
+// SetControls updates the controlled suggestion popup refs reported to the
+// field attached to s.
+func (s *Suggest) SetControls(refs []*Ref) {
+	if s == nil {
+		return
+	}
+	s.controls.Set(slices.Clone(refs))
+}
 
 // Accept replaces the trigger and the query with text, puts the caret after it and closes the query, dismissing the trigger as Close does, so a text that starts with the trigger, such as "@alice", does not reopen it. An uncontrolled field takes the text itself, a controlled one through its OnChange. When SuggestOptions.OnAccept is set, it runs with the UTF-16 range [from, to) instead of editing an Input.
 func (s *Suggest) Accept(text string) {

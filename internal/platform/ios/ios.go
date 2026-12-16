@@ -191,8 +191,10 @@ type surface struct {
 	sensors   apple.Sensors
 	discovery apple.Discovery
 
-	batch       uint64 // batches applied
-	devGeometry driver.GeometryObserver
+	batch          uint64 // batches applied
+	inBatch        bool
+	batchAnnounced map[string]bool
+	devGeometry    driver.GeometryObserver
 	// hinge is the latest a UIHingeInteraction reported (watchHinge).
 	hinge hingeReading
 	// regionClock follows the sizes the reserved regions are read at (geometry).
@@ -1697,6 +1699,17 @@ func (s *surface) foreground() bool {
 func (s *surface) apply(b *driver.MountBatch) {
 	s.devGeometry.Begin(b.GeometryVersion)
 	defer func() { s.devGeometry.End(); s.reportGeometry() }()
+	s.inBatch = true
+	clear(s.batchAnnounced)
+	defer func() {
+		s.inBatch = false
+		clear(s.batchAnnounced)
+	}()
+	type activeChange struct {
+		v    *view
+		prev driver.NodeID
+	}
+	var activeChanged []activeChange
 	var restored []func()
 	keysChanged := false
 	defer func() {
@@ -1971,6 +1984,12 @@ func (s *surface) apply(b *driver.MountBatch) {
 			}
 			continue
 		case driver.ItemAnnounce:
+			if it.Value != "" {
+				if s.batchAnnounced == nil {
+					s.batchAnnounced = make(map[string]bool)
+				}
+				s.batchAnnounced[it.Value] = true
+			}
 			uiAccessibilityPost(announcement, apple.NSString(it.Value))
 			continue
 		case driver.ItemBlockNative:
@@ -2243,7 +2262,11 @@ func (s *surface) apply(b *driver.MountBatch) {
 				v.setSticky(it.Sticky())
 			}
 		case driver.ItemViewProps:
+			wasActive := v.viewProps().ActiveDescendant
 			v.setProps(it.ViewProps)
+			if it.ViewProps != nil && it.ViewProps.ActiveDescendant != wasActive && it.ViewProps.ActiveDescendant != 0 {
+				activeChanged = append(activeChanged, activeChange{v: v, prev: wasActive})
+			}
 			v.setScrollTarget(it.ViewProps.ScrollTarget)
 			p := it.ViewProps
 			if isTopmostCaptureProps(*v.viewProps()) {
@@ -2348,6 +2371,11 @@ func (s *surface) apply(b *driver.MountBatch) {
 	}
 	s.slideStacks()
 	s.finish()
+	for _, ac := range activeChanged {
+		if int(ac.v.id) < len(s.views) && s.views[ac.v.id] == ac.v {
+			ac.v.announceActiveDescendant(ac.prev)
+		}
+	}
 	if keysChanged {
 		s.refreshKeyCommands()
 	}

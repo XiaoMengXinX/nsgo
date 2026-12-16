@@ -190,6 +190,7 @@ const (
 	scRestore             = 0xF120      // SC_RESTORE
 	wmGPU                 = 0x8000 + 10 // off-commit GPUFrame batches are queued
 	wmBareZoomed          = 0x8000 + 11 // the window has begun to maximize
+	wmStartDrag           = 0x8000 + 13 // explicit OLE value drag sessions are queued
 
 	wsOverlappedWindow = 0x00CF0000
 	wsCaption          = 0x00C00000
@@ -591,11 +592,14 @@ type window struct {
 	components driver.NativeComponents
 	hosts      map[*component]bool
 	missing    map[string]bool
-	// drop is the window's file drop target while views take dropped
-	// files: drops holds those views. oleInitialized tracks the paired
-	// OleInitialize/OleUninitialize lifecycle for this window.
+	// drop is the window's OLE drop target while views take dropped files
+	// or values: drops holds file-drop views and valueDrops holds value-drop
+	// views. oleInitialized tracks the paired OleInitialize/OleUninitialize
+	// lifecycle for this window.
 	drop           *dropTarget
 	drops          map[*view]bool
+	valueDrops     map[*view]bool
+	pendingDrags   []*winDragSession
 	oleInitialized bool
 	sharing        *shareState
 
@@ -1718,7 +1722,8 @@ func (w *window) apply(b *driver.MountBatch) {
 	w.devGeometry.Begin(b.GeometryVersion)
 	defer func() { w.devGeometry.End(); w.reportGeometry() }()
 	w.batch++
-	var rescroll, loads, gpuConfigured, gpuResized []*view
+	var rescroll, loads, gpuConfigured, gpuResized, activeChanged []*view
+	var batchAnnounced map[string]bool
 	structure := false  // views came or went, for UI Automation
 	recursor := false   // a text's span cursors changed
 	hoverDirty := false // geometry, visibility, events, or transforms changed
@@ -1748,6 +1753,16 @@ func (w *window) apply(b *driver.MountBatch) {
 			// must not run inside this one's batch.
 			w.alerts = append(w.alerts, *it.Alert())
 			postMessageW.Call(w.hwnd, wmAlert, 0, 0)
+			continue
+		case driver.ItemStartDrag:
+			if cfg := it.DragSession(); cfg != nil {
+				w.queueStartDragSession(cfg)
+			}
+			continue
+		case driver.ItemCancelDrag:
+			if cfg := it.DragSession(); cfg != nil {
+				w.cancelDragSession(cfg.SessionID)
+			}
 			continue
 		case driver.ItemDismissKeyboard:
 			focus = append(focus, focusChange{})
@@ -2033,6 +2048,12 @@ func (w *window) apply(b *driver.MountBatch) {
 			}
 			continue
 		case driver.ItemAnnounce:
+			if it.Value != "" {
+				if batchAnnounced == nil {
+					batchAnnounced = make(map[string]bool)
+				}
+				batchAnnounced[it.Value] = true
+			}
 			w.uiaAnnounce(it.Value)
 			continue
 		case driver.ItemInputSource:
@@ -2072,7 +2093,7 @@ func (w *window) apply(b *driver.MountBatch) {
 		}
 		switch it.Kind {
 		case driver.ItemEvents, driver.ItemViewProps, driver.ItemNativeCommand, driver.ItemWebCommand,
-			driver.ItemOverflow, driver.ItemInsertText:
+			driver.ItemOverflow:
 		default:
 			// Where it was, where it goes, or what it draws.
 			w.redrawView(v)
@@ -2180,7 +2201,9 @@ func (w *window) apply(b *driver.MountBatch) {
 				v.field.selectRange(it.Selection)
 			}
 		case driver.ItemInsertText:
-			// ItemInsertText is not implemented on Windows yet (#4599).
+			if v.field != nil {
+				v.field.insertText(it.Value)
+			}
 		case driver.ItemEvents:
 			oldEvents := v.events
 			v.events = it.Events
@@ -2194,12 +2217,17 @@ func (w *window) apply(b *driver.MountBatch) {
 		case driver.ItemViewProps:
 			if it.ViewProps != nil {
 				oldSel, oldArea := v.props.Selectable, v.props.SelectionArea
+				oldActive := v.props.ActiveDescendant
 				held := w.uiaHeld(v)
 				v.props = *it.ViewProps
 				if v.props.Selectable != oldSel || v.props.SelectionArea != oldArea {
 					recursor = true
 				}
+				if v.props.ActiveDescendant != oldActive && v.props.ActiveDescendant != 0 {
+					activeChanged = append(activeChanged, v)
+				}
 				w.uiaChanged(held)
+				w.valueDropProps(v)
 			}
 		case driver.ItemScrollConfig:
 			oldCfg := v.scroll
@@ -2383,6 +2411,9 @@ func (w *window) apply(b *driver.MountBatch) {
 	w.refreshSelection()
 	if structure {
 		w.structureChanged()
+	}
+	for _, v := range activeChanged {
+		w.uiaAnnounceActiveDescendant(v, batchAnnounced)
 	}
 	if w.showFirst.consume(w.destroying) {
 		w.presentFirst()
@@ -3364,6 +3395,9 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			fn(w)
 		}
 		return 0
+	case wmStartDrag:
+		w.runPendingDragSessions()
+		return 0
 	case trayCallbackMessage:
 		w.trayMessage(lParam)
 		return 0
@@ -3390,7 +3424,9 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		// The menu's own loop takes the keys and mouse buttons from here on, their ups too.
 		if message == wmEnterMenuLoop {
 			w.releaseKeys()
-			w.releaseMouseButtons()
+			if !hasActiveWinValueDrag() {
+				w.releaseMouseButtons()
+			}
 		}
 		w.menuLoop(message == wmEnterMenuLoop, wParam != 0)
 	case wmSettingChange:
@@ -3681,12 +3717,14 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			w.releaseBar()
 		}
 		w.captureLost(lParam)
-		w.panLost()
-		if lParam != hwnd {
-			w.pressCancel()
-		}
-		if lParam != hwnd {
-			w.touch(w.fingers.Cancel(w.pointer))
+		if !hasActiveWinValueDrag() {
+			w.panLost()
+			if lParam != hwnd {
+				w.pressCancel()
+			}
+			if lParam != hwnd {
+				w.touch(w.fingers.Cancel(w.pointer))
+			}
 		}
 		return 0
 	case wmGesture:
@@ -4030,6 +4068,7 @@ func (w *window) onDestroy(hwnd uintptr) {
 	if wh := webViews.Load(); wh != nil {
 		wh.closeWindow(w)
 	}
+	w.failPendingDrags()
 	w.revokeDrop()
 	if fn, ok := winFilePickerClose.Get(); ok {
 		fn(w)

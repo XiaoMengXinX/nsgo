@@ -1004,6 +1004,8 @@ const (
 	APIOpenGL GraphicsAPI = driver.GPUAPIOpenGL
 	// APIOpenGLES is OpenGL ES: on Android, and on Linux where GTK or EGL offers no desktop OpenGL.
 	APIOpenGLES GraphicsAPI = driver.GPUAPIOpenGLES
+	// APIVulkan is Vulkan: headless compute and ray queries on Windows, Linux and Android.
+	APIVulkan GraphicsAPI = driver.GPUAPIVulkan
 	// APIWebGPU is WebGPU, in browsers that have it.
 	APIWebGPU GraphicsAPI = driver.GPUAPIWebGPU
 	// APIWebGL2 is WebGL 2: in browsers without WebGPU, and in mini games.

@@ -4,7 +4,7 @@
 
 ## Languages
 
-Both front ends check a program once and hand the platforms `shaderir`, so a backend links only the writer for its GPU (MSL, GLSL ES 3.00, HLSL), and an app that compiles no shader links no compiler.
+Both front ends check a program once and hand the platforms `shaderir`, so a backend links only the writer for its GPU (MSL, GLSL ES 3.00, HLSL, WGSL, or SPIR-V 1.4 in `internal/shaderir/spirv` for compute shaders and `SPV_KHR_ray_query`), and an app that compiles no shader links no compiler.
 
 - **Precompiled IR** (`nsgo shader`, `core.LoadShaderIR`, `gpu.LoadShaderIR`, `internal/shaderir/codec.go`): `go tool nsgo shader` compiles `.kage` and `.wgsl` sources ahead of time into compact binary `.nsgoir` files (covering Kage fragments, WGSL view/effect fragments, and WGSL/Kage GPU pipelines with multi-entry variants). Apps embed the `.nsgoir` bytes and load them with `core.LoadShaderIR`/`MustLoadShaderIR` or `gpu.LoadShaderIR`/`MustLoadShaderIR` without linking a source compiler. Release builds (`nsgo build`) automatically add `nsgo_nokage` when no app package calls runtime Kage compilation (`core.CompileShader`, `core.MustCompileShader`, `gpu.CompileKage`), keeping `internal/shader`, `go/parser`, `go/ast` and `go/scanner` out of web and native builds while `nsgo dev`, `nsgo test` and editors keep runtime source compilation for hot reload. `ui/chat`'s `EffortPicker` ships its Kage shaders as precompiled IR (`ui/chat/effort_ir.go`) verified against their sources in `effort_test.go`.
 

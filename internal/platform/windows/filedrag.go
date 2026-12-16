@@ -71,15 +71,7 @@ func (w *window) dragFilesOut(v *view) {
 
 // dropOperation is the driver's DragOperation for a DROPEFFECT the destination took.
 func dropOperation(effect uint32) int {
-	switch {
-	case effect&dropEffectMove != 0:
-		return driver.DragOperationMove
-	case effect&dropEffectCopy != 0:
-		return driver.DragOperationCopy
-	case effect&dropEffectLink != 0:
-		return driver.DragOperationLink
-	}
-	return driver.DragOperationNone
+	return oleDropOperation(effect)
 }
 
 // shellDataObject returns the shell's IDataObject for the files at paths, nil when none of them is found.

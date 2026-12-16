@@ -94,7 +94,6 @@ func TestOffscreenBatches(t *testing.T) {
 
 func TestOffscreenViewPropertyDiagnostic(t *testing.T) {
 	paths := []string{"private-file"}
-	val := driver.DragValue{Type: "app.tab", Data: []byte("private-tab")}
 	for _, tc := range []struct {
 		property string
 		props    driver.ViewProps
@@ -103,7 +102,6 @@ func TestOffscreenViewPropertyDiagnostic(t *testing.T) {
 		{"SelectionArea", driver.ViewProps{SelectionArea: true}},
 		{"WindowDragOn", driver.ViewProps{WindowDrag: driver.WindowDragOn}},
 		{"DragFiles", driver.ViewProps{DragFiles: &paths}},
-		{"DragValue", driver.ViewProps{DragValue: &val}},
 		{"AcceptsValueDrop", driver.ViewProps{AcceptsValueDrop: true}},
 	} {
 		t.Run(tc.property, func(t *testing.T) {

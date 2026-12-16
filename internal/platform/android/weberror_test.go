@@ -175,17 +175,24 @@ func TestWebNodeErrorsJava(t *testing.T) {
 	}
 }
 
-// TestWebNodeRenderProcessGoneJava ends the renderer process of WebNode.java's WebView on the JVM against Android stubs (WebGoneCheck asserts the view is replaced and the page loads again once per loaded page) and decodes the errors it reports with Go's readEvent: each wraps driver.ErrWebProcessGone, with RenderProcessGoneDetail.didCrash as the code.
+// TestWebNodeRenderProcessGoneJava ends the renderer process of WebNode.java's WebView on the JVM against Android stubs (WebGoneCheck asserts view replacement, settings/policy preservation, stale-callback suppression, explicit Reload/Load/configure recovery, and clean teardown) and decodes the errors it reports with Go's readEvent: process-gone events wrap driver.ErrWebProcessGone with RenderProcessGoneDetail.didCrash as the code, while refused navigations do not.
 func TestWebNodeRenderProcessGoneJava(t *testing.T) {
 	out := runJavaAlgorithm(t, "weberror", "WebGoneCheck", nil, "WebNode", "WebMedia", "WebDownload", "Protocol", "NativeStateStore")
 	r := reader{out}
 	want := []struct {
 		url, reason string
 		crashed     bool
+		refused     bool
 	}{
-		{"https://app.example/next", "crashed", true},
-		{"https://app.example/next", "killed", false},
-		{"", "crashed", true},
+		{url: "https://app.example/next", reason: "crashed", crashed: true},
+		{url: "https://blocked.invalid/escape", refused: true},
+		{url: "https://app.example/next", reason: "killed", crashed: false},
+		{url: "https://app.example/next", reason: "crashed", crashed: true},
+		{url: "https://app.example/next", reason: "killed", crashed: false},
+		{url: "https://app.example/recovered", reason: "crashed", crashed: true},
+		{url: "https://app.example/recovered", reason: "crashed", crashed: true},
+		{url: "https://app.example/recovered", reason: "killed", crashed: false},
+		{url: "", reason: "crashed", crashed: true},
 	}
 	if n := int(r.u32()); n != len(want) {
 		t.Fatalf("WebNode reported %d errors, want %d", n, len(want))
@@ -193,6 +200,13 @@ func TestWebNodeRenderProcessGoneJava(t *testing.T) {
 	for i, w := range want {
 		fr := reader{r.bytes()}
 		_, ev, data, _ := readEvent(&fr, nil)
+		if w.refused {
+			if data != "" || ev.Kind != driver.EventError || ev.ID != 78 || ev.Index != 0 || ev.Data != nil ||
+				ev.Navigation == nil || ev.Navigation.URL != w.url || ev.Text != driver.RefusedNavigation(w.url) {
+				t.Errorf("error %d (refused): event %+v, data %q", i, ev, data)
+			}
+			continue
+		}
 		f, ok := ev.Data.(*driver.WebFailure)
 		code := 0
 		if w.crashed {

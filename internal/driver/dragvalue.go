@@ -8,10 +8,140 @@ import (
 	"strings"
 )
 
-// DragValue is an application-defined payload dragged between views across
-// desktop windows (core.DesktopViewProps.DragValue). Type identifies the
-// payload kind (for example "myapp.tab" or "application/x-myapp-tab"); an
-// empty Type disables dragging. Data carries the payload bytes.
+// DragActions is a bitmask of operations a desktop drag session offers
+// (DragSessionConfig.Actions) or a drop target accepts
+// (ViewProps.DropValueActions).
+type DragActions uint8
+
+const (
+	DragActionCopy DragActions = 1 << iota
+	DragActionMove
+	DragActionLink
+)
+
+// String returns the action mask's names joined by "|", or "none" when zero.
+func (a DragActions) String() string {
+	var parts []string
+	if a&DragActionCopy != 0 {
+		parts = append(parts, "copy")
+	}
+	if a&DragActionMove != 0 {
+		parts = append(parts, "move")
+	}
+	if a&DragActionLink != 0 {
+		parts = append(parts, "link")
+	}
+	if len(parts) == 0 {
+		return "none"
+	}
+	return strings.Join(parts, "|")
+}
+
+// EffectiveDragActions normalizes a source's offered actions: zero defaults to
+// DragActionCopy.
+func EffectiveDragActions(a DragActions) DragActions {
+	a &= DragActionCopy | DragActionMove | DragActionLink
+	if a == 0 {
+		return DragActionCopy
+	}
+	return a
+}
+
+// NegotiateDragAction selects one single action from offered that accepted
+// permits (zero accepted permits any offered action). Returns 0 when no action
+// matches. Move is chosen only when both offered and permitted; otherwise Copy,
+// then Link.
+func NegotiateDragAction(offered, accepted DragActions) DragActions {
+	offered &= DragActionCopy | DragActionMove | DragActionLink
+	if offered == 0 {
+		return 0
+	}
+	avail := offered
+	if accepted != 0 {
+		avail &= accepted
+	}
+	switch {
+	case avail&DragActionMove != 0:
+		return DragActionMove
+	case avail&DragActionCopy != 0:
+		return DragActionCopy
+	case avail&DragActionLink != 0:
+		return DragActionLink
+	default:
+		return 0
+	}
+}
+
+// DragActionOperation converts a single DragActions bit into a DragOperation*
+// constant (DragOperationNone when zero).
+func DragActionOperation(a DragActions) int {
+	switch {
+	case a&DragActionMove != 0:
+		return DragOperationMove
+	case a&DragActionCopy != 0:
+		return DragOperationCopy
+	case a&DragActionLink != 0:
+		return DragOperationLink
+	default:
+		return DragOperationNone
+	}
+}
+
+// DragEndReason explains how a desktop drag session ended (DragSessionEnd.Reason).
+type DragEndReason uint8
+
+const (
+	DragEndCompleted DragEndReason = iota
+	DragEndNoTarget
+	DragEndCancelled
+	DragEndFailed
+)
+
+// String returns the reason's name.
+func (r DragEndReason) String() string {
+	switch r {
+	case DragEndCompleted:
+		return "completed"
+	case DragEndNoTarget:
+		return "no-target"
+	case DragEndCancelled:
+		return "cancelled"
+	case DragEndFailed:
+		return "failed"
+	default:
+		return "unknown"
+	}
+}
+
+// DragSessionConfig configures an ItemStartDrag or ItemCancelDrag command.
+type DragSessionConfig struct {
+	SessionID uint64
+	Type      string
+	Data      []byte
+	Actions   DragActions
+	Image     ImageSource
+	Hotspot   Point
+}
+
+// ValueDragPayload carries session metadata and payload bytes on
+// EventValueDragEnter, EventValueDragMove, EventValueDragLeave and
+// EventValueDrop (in Event.Data).
+type ValueDragPayload struct {
+	SessionID uint64
+	Data      []byte
+	Actions   DragActions
+	Operation int
+}
+
+// DragSessionEnd is the payload of EventDragSessionEnd (in Event.Data).
+type DragSessionEnd struct {
+	SessionID uint64
+	Operation int
+	Reason    DragEndReason
+}
+
+// DragValue is an application-defined payload framed across processes over a
+// platform's native drag-and-drop protocol.
 type DragValue struct {
 	Type string
 	Data []byte
@@ -22,19 +152,13 @@ func (v DragValue) Equal(other DragValue) bool {
 	return v.Type == other.Type && bytes.Equal(v.Data, other.Data)
 }
 
-// DropValueTypeList returns the DragValue.Type names the view accepts, or nil
+// DropValueTypeList returns the payload Type names the view accepts, or nil
 // when any type is accepted (or the view does not accept value drops).
 func (p *ViewProps) DropValueTypeList() []string {
 	if p == nil || p.DropValueTypes == nil {
 		return nil
 	}
 	return *p.DropValueTypes
-}
-
-// DragsValue reports whether a drag on a view with props p starts a desktop
-// value drag now: it offers a payload with a non-empty Type and is enabled.
-func DragsValue(p *ViewProps) bool {
-	return p != nil && p.DragValue != nil && p.DragValue.Type != "" && !p.Disabled
 }
 
 // AcceptsValueDrop reports whether a view with props p accepts a desktop value
@@ -66,13 +190,28 @@ func MatchesValueDropType(p *ViewProps, valueType string) bool {
 	return slices.Contains(types, valueType)
 }
 
-// DragValueMIMEPrefix namespaces application-defined DragValue MIME types on
-// X11/Wayland (GTK4 GdkContentProvider / GtkDropTargetAsync). Hex-encoding the
-// app's Type yields a valid RFC 6838 MIME type for any UTF-8 Type string and
-// avoids colliding with external apps' standard MIME types.
+// MatchesValueDrop reports whether a view with props p matches valueType and
+// offered actions regardless of its Disabled state, returning the negotiated
+// single action. Backends use it during hit testing so a disabled target blocks
+// an ancestor only when it matches both the dragged type and offered actions.
+func MatchesValueDrop(p *ViewProps, valueType string, offered DragActions) (DragActions, bool) {
+	if !MatchesValueDropType(p, valueType) {
+		return 0, false
+	}
+	act := NegotiateDragAction(offered, p.DropValueActions)
+	if act == 0 {
+		return 0, false
+	}
+	return act, true
+}
+
+// DragValueMIMEPrefix namespaces application-defined value-drag MIME types on
+// X11/Wayland (GTK4 GdkContentProvider / GdkDrop). Hex-encoding the app's Type
+// yields a valid RFC 6838 MIME type for any UTF-8 Type string and avoids
+// colliding with external apps' standard MIME types.
 const DragValueMIMEPrefix = "application/x-nsgo-value."
 
-// EncodeDragValueMIME encodes a non-empty DragValue.Type as a valid MIME type
+// EncodeDragValueMIME encodes a non-empty payload Type as a valid MIME type
 // under DragValueMIMEPrefix, or returns "" when valueType is empty.
 func EncodeDragValueMIME(valueType string) string {
 	if valueType == "" {
@@ -82,7 +221,7 @@ func EncodeDragValueMIME(valueType string) string {
 }
 
 // DecodeDragValueMIME decodes a MIME type produced by EncodeDragValueMIME back
-// to the original DragValue.Type.
+// to the original payload Type.
 func DecodeDragValueMIME(mime string) (string, bool) {
 	rest, ok := strings.CutPrefix(mime, DragValueMIMEPrefix)
 	if !ok || rest == "" {

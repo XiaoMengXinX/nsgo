@@ -236,6 +236,8 @@ type Environment struct {
 	CanReadIdleTime bool
 	// CanWatchPointer says ItemWatchPointer can observe pointer events outside the app's windows: on macOS, Windows, and Linux under X11 (false on Wayland and Xwayland, where the protocol does not allow it).
 	CanWatchPointer bool
+	// CanStartDrag says ItemStartDrag can start an explicit desktop value drag session on this surface: on macOS and Linux (Windows pending OLE implementation; false off desktops, in simulated environments, and on non-windowed surfaces).
+	CanStartDrag bool
 	// CustomCursor says the platform shows image-based custom cursors (Style.CursorImage): true on macOS, Windows, Linux and the web; false on touch platforms.
 	CustomCursor bool
 	// CanRenderDrawings says ItemRenderDrawing plays a drawing into pixels off the screen here.
@@ -617,6 +619,7 @@ func (e Environment) Equal(other Environment) bool {
 		e.CanReadFrontmostApp == other.CanReadFrontmostApp &&
 		e.CanReadIdleTime == other.CanReadIdleTime &&
 		e.CanWatchPointer == other.CanWatchPointer &&
+		e.CanStartDrag == other.CanStartDrag &&
 		e.CustomCursor == other.CustomCursor &&
 		e.CanRenderDrawings == other.CanRenderDrawings &&
 		e.WideColor == other.WideColor &&

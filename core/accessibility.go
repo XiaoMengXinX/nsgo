@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"slices"
 	"strings"
 
@@ -140,25 +139,6 @@ func (t *Tree) setDragFiles(n *node, files []string) {
 		snapshot := slices.Clone(files)
 		p.DragFiles = &snapshot
 	}
-	t.touch(n)
-}
-
-// setDragValue publishes a stable snapshot of the application value a drag on n carries across desktop windows, nil for none.
-func (t *Tree) setDragValue(n *node, v DragValue) {
-	if v.Type == "" {
-		if n.props.DragValue == nil {
-			return
-		}
-		n.ownProps().DragValue = nil
-		t.touch(n)
-		return
-	}
-	dv := driver.DragValue{Type: v.Type, Data: v.Data}
-	if n.props.DragValue != nil && n.props.DragValue.Equal(dv) {
-		return
-	}
-	snapshot := driver.DragValue{Type: v.Type, Data: bytes.Clone(v.Data)}
-	n.ownProps().DragValue = &snapshot
 	t.touch(n)
 }
 

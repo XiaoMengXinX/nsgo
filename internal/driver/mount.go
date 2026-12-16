@@ -452,6 +452,13 @@ const (
 	// inserts Value at a collapsed caret, as one edit obeying the field's
 	// single-line, MaxLength, Readonly and Disabled rules.
 	ItemInsertText
+	// ItemStartDrag begins an explicit desktop drag session configured by
+	// DragSession (*DragSessionConfig). The platform reports completion once
+	// with EventDragSessionEnd carrying the same SessionID.
+	ItemStartDrag
+	// ItemCancelDrag cancels the active desktop drag session identified by
+	// DragSession (*DragSessionConfig, SessionID).
+	ItemCancelDrag
 )
 
 // EditAction is an editing action of an input's touch edit menu (ItemEditMenu, EventEditAction).
@@ -675,6 +682,10 @@ func (m MountItem) Shader() *Shader               { v, _ := m.Payload.(*Shader);
 func (m MountItem) GPU() *GPUViewConfig           { v, _ := m.Payload.(*GPUViewConfig); return v }
 func (m MountItem) Keys() []KeyBinding            { v, _ := m.Payload.([]KeyBinding); return v }
 func (m MountItem) Window() *WindowCommand        { v, _ := m.Payload.(*WindowCommand); return v }
+func (m MountItem) DragSession() *DragSessionConfig {
+	v, _ := m.Payload.(*DragSessionConfig)
+	return v
+}
 
 // TrayMenu is ItemTrayMenu's payload: the tray icon's identity and the menu to show.
 type TrayMenu struct {
@@ -1445,11 +1456,9 @@ type ViewProps struct {
 	// DragFiles are the absolute paths of the local files a drag on the view carries out of the app, on the desktops (core.DesktopViewProps.DragFiles), nil for none; the view's events then hold EventDragFilesEnd. The list is shared and never changed, as Actions is; read it with DragFileList. DragFilesMove lets the destination move them rather than copy them.
 	DragFiles     *[]string
 	DragFilesMove bool
-	// DragValue is the application-defined payload a drag on the view carries across desktop windows (core.DesktopViewProps.DragValue), nil for none. Both the struct and its Data slice are immutable snapshots. DragValueMove lets the destination move the value rather than copy it.
-	DragValue     *DragValue
-	DragValueMove bool
-	// AcceptsValueDrop reports whether the view accepts desktop value drops (core.DesktopViewProps.OnValueDrop != nil). DropValueTypes, when non-nil and non-empty, restricts accepted DragValue.Type names; read it with DropValueTypeList.
+	// AcceptsValueDrop reports whether the view accepts desktop value drops (core.DesktopViewProps.OnValueDrop != nil). DropValueTypes, when non-nil and non-empty, restricts accepted payload Type names; read it with DropValueTypeList. DropValueActions, when non-zero, restricts accepted DragActions.
 	AcceptsValueDrop bool
+	DropValueActions DragActions
 	DropValueTypes   *[]string
 }
 

@@ -242,15 +242,60 @@ func TestRayQueryLocalOnlyAndAlias(t *testing.T) {
 		t.Errorf("MSL emitted a local acceleration_structure variable for let alias:\n%s", mslAlias.Source)
 	}
 
-	// Render stage declaring a ray_query var without calling a built-in must report RenderCallsRayQuery.
+	// Render stages declaring a ray_query var or tracing an acceleration_structure must report
+	// UsesRayQuery, lower to MSL with render buffer slots (>= 8), and be rejected by unsupported backends.
 	ppRender, err := wgsl.CompilePipeline(`enable wgpu_ray_query;
+@group(0) @binding(0) var scene: acceleration_structure;
+@vertex fn vs() -> @builtin(position) vec4<f32> {
+	var q: ray_query;
+	rayQueryInitialize(&q, scene, RayDesc(RAY_FLAG_NONE, 0xFFu, 0.0, 10.0, vec3<f32>(0.0), vec3<f32>(0.0, 0.0, 1.0)));
+	rayQueryProceed(&q);
+	let h = rayQueryGetCommittedIntersection(&q);
+	return vec4<f32>(h.t, 0.0, 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4<f32> {
+	var q: ray_query;
+	rayQueryInitialize(&q, scene, RayDesc(RAY_FLAG_NONE, 0xFFu, 0.0, 10.0, vec3<f32>(0.0), vec3<f32>(0.0, 0.0, 1.0)));
+	rayQueryProceed(&q);
+	let h = rayQueryGetCommittedIntersection(&q);
+	return vec4<f32>(h.t, 0.0, 0.0, 1.0);
+}`)
+	if err != nil {
+		t.Fatalf("CompilePipeline(render ray_query): %v", err)
+	}
+	if !ppRender.IR.UsesRayQuery() {
+		t.Fatal("UsesRayQuery() = false for render stages using ray_query")
+	}
+	mslRender, err := msl.CompilePipeline(ppRender.IR)
+	if err != nil {
+		t.Fatalf("msl.CompilePipeline(render ray_query): %v", err)
+	}
+	if !strings.Contains(mslRender.Source, "#include <metal_raytracing>") ||
+		!strings.Contains(mslRender.Source, "raytracing::instance_acceleration_structure B0 [[buffer(8)]]") {
+		t.Errorf("MSL render output missing ray query prelude or buffer(8) binding:\n%s", mslRender.Source)
+	}
+	if len(mslRender.Slots) != 1 || mslRender.Slots[0].Kind != shaderir.BindingAccelerationStructure || mslRender.Slots[0].Slot != 8 {
+		t.Errorf("MSL render slots = %+v, want BindingAccelerationStructure at slot 8", mslRender.Slots)
+	}
+	if _, err := glsl.CompilePipeline(ppRender.IR, glsl.GLSLVersion430); err == nil {
+		t.Error("glsl.CompilePipeline succeeded for render ray_query")
+	}
+	if _, err := hlsl.CompilePipeline(ppRender.IR); err == nil {
+		t.Error("hlsl.CompilePipeline succeeded for render ray_query")
+	}
+	if _, err := irwgsl.CompilePipeline(ppRender.IR); err == nil {
+		t.Error("wgsl.CompilePipeline succeeded for render ray_query")
+	}
+
+	// Render stage declaring only a ray_query var without a binding or built-in call must still report UsesRayQuery.
+	ppRenderVar, err := wgsl.CompilePipeline(`enable wgpu_ray_query;
 @vertex fn vs() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
 @fragment fn fs() -> @location(0) vec4<f32> { var q: ray_query; return vec4<f32>(1.0); }`)
 	if err != nil {
 		t.Fatalf("CompilePipeline(render var only): %v", err)
 	}
-	if !ppRender.IR.RenderCallsRayQuery() {
-		t.Fatal("RenderCallsRayQuery() = false for fragment declaring var q: ray_query")
+	if !ppRenderVar.IR.UsesRayQuery() {
+		t.Fatal("UsesRayQuery() = false for fragment declaring var q: ray_query")
 	}
 
 	// Selecting an alternate @compute entry point in a multi-entry ray query module must work.

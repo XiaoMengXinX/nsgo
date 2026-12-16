@@ -79,3 +79,24 @@ func TestCanvasNodeSpokenValue(t *testing.T) {
 		}
 	}
 }
+
+func TestActiveDescendantAnnouncement(t *testing.T) {
+	if got := activeDescendantAnnouncement(2, 0, "Alpha", nil); got != "Alpha" {
+		t.Fatalf("new active = %q, want Alpha", got)
+	}
+	if got := activeDescendantAnnouncement(2, 2, "Alpha", nil); got != "" {
+		t.Fatalf("unchanged active = %q, want empty", got)
+	}
+	if got := activeDescendantAnnouncement(0, 2, "Alpha", nil); got != "" {
+		t.Fatalf("cleared active = %q, want empty", got)
+	}
+	if got := activeDescendantAnnouncement(3, 2, "", nil); got != "" {
+		t.Fatalf("unlabelled active = %q, want empty", got)
+	}
+	if got := activeDescendantAnnouncement(3, 2, "Alpine", map[string]bool{"Alpine": true}); got != "" {
+		t.Fatalf("duplicate batch announcement = %q, want empty", got)
+	}
+	if got := activeDescendantAnnouncement(3, 2, "Alpine", map[string]bool{"Alpha": true}); got != "Alpine" {
+		t.Fatalf("distinct active = %q, want Alpine", got)
+	}
+}

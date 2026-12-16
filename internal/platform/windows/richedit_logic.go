@@ -202,6 +202,7 @@ const (
 	emSetParaFormat   uint32 = wmUser + 71
 	emRedo            uint32 = wmUser + 84
 	emCanRedo         uint32 = wmUser + 85
+	emStopGroupTyping uint32 = wmUser + 88
 	emGetTextEx       uint32 = wmUser + 94
 	emGetTextLengthEx uint32 = wmUser + 95
 	emSetTextEx       uint32 = wmUser + 97

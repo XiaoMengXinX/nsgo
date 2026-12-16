@@ -341,9 +341,11 @@ final class Protocol {
     static final long FEAT_APP_SHORTCUTS = 1L << 8;
     /** Reads EXT_VIDEO_FRAME and answers with VIDEO_FRAME_REPLY (featVideoFrames in handshake.go). */
     static final long FEAT_VIDEO_FRAMES = 1L << 9;
+    /** Reads ITEM_INSERT_TEXT in mount batches (featInsertText in handshake.go). */
+    static final long FEAT_INSERT_TEXT = 1L << 10;
     static final long SUPPORTED_FEATURES = FEAT_EXTENDED_MESSAGES | FEAT_BULK_TRANSFER | FEAT_MULTI_SURFACE
             | FEAT_GENERATION_FENCING | FEAT_PROCESS_CHANNEL | FEAT_NATIVE_CHECKPOINT | FEAT_TEXT_BATCH | FEAT_CLIPBOARD
-            | FEAT_APP_SHORTCUTS | FEAT_VIDEO_FRAMES;
+            | FEAT_APP_SHORTCUTS | FEAT_VIDEO_FRAMES | FEAT_INSERT_TEXT;
 
     /** Decoded Go reply to ENGINE_HANDSHAKE (EXT_ENGINE_HANDSHAKE payload after the sub-kind byte). */
     static final class HandshakeReply {
@@ -478,6 +480,8 @@ final class Protocol {
     static final int CAP_NOTIFICATION_IMAGE = 2;
     /** The environment's seventh capability byte's bit for a runtime that reads ViewProps.PanScrollHandoff after ScrollTarget and shares vertical drags with an inner vertical Scroll or List back to its top before handing off to the outer pan (capPanScrollHandoff in protocol.go). */
     static final int CAP_PAN_SCROLL_HANDOFF = 4;
+    /** The environment's seventh capability byte's bit for a runtime that reads ViewProps.ActiveDescendant and ViewProps.Controls after PanScrollHandoff and announces active-descendant changes without moving keyboard focus (capActiveDescendant in protocol.go). */
+    static final int CAP_ACTIVE_DESCENDANT = 8;
     /** What follows the seventh capability byte, ending the environment: no dynamic colors, Material 3's roles in light and dark (Android 14 and later), or the five tonal palettes they come from (Android 12 and 13), as DynamicColors writes them (dynamicColors* in protocol.go). */
     static final int DYNAMIC_COLORS_NONE = 0;
     static final int DYNAMIC_COLORS_ROLES = 1;
@@ -900,6 +904,7 @@ final class Protocol {
     static final int ITEM_EDIT_MENU = 126;
     static final int ITEM_CAPTURE = 132;
     static final int ITEM_SAVE_PHOTO = 136;
+    static final int ITEM_INSERT_TEXT = 144;
 
     // Bitmask carried in ITEM_EDIT_MENU and EVENT_EDIT_ACTION, as driver.EditAction.
     static final int EDIT_CUT = 1;

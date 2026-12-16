@@ -12,18 +12,25 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/driver"
 )
 
-// valueDrop is the surface's GtkDropTargetAsync for application-defined
-// DragValue payloads dragged across windows (via X11 XDND or Wayland
-// wl_data_device). Installed while at least one view accepts value drops, it
-// filters incoming drops by MIME prefix (driver.DragValueMIMEPrefix) so file
-// drags stay on fileDrop's GtkDropTarget untouched.
+// valueDrop handles incoming desktop value drags on a window via
+// GtkDropTargetAsync installed on w.surface while at least one view accepts
+// value drops.
+//
+// Because outgoing value drags start directly via gdk_drag_begin (never
+// GtkDragSource, so gtk_widget_reset_controllers never resets the surface's
+// controllers), GtkDropTargetAsync receives both same-surface and cross-window
+// drags on X11 and Wayland while cooperating with GTK4's internal drop-status
+// bookkeeping and leaving file drops on fileDrop's GtkDropTarget untouched.
 type valueDrop struct {
-	target    uintptr      // GtkDropTargetAsync, 0 while no view takes value drops
-	views     int          // views whose props.AcceptsValueDrop is true
-	over      *view        // the destination the drag is currently over
-	valueType string       // DragValue.Type while over != nil
-	lastLocal driver.Point // last view-local point reported to over
-	lastPage  driver.Point // last root/modal page point reported to over
+	target    uintptr            // GtkDropTargetAsync, 0 while no view takes value drops
+	views     int                // views whose props.AcceptsValueDrop is true
+	over      *view              // the destination the drag is currently over
+	sessionID uint64             // active in-process SessionID while over != nil (0 for cross-process)
+	valueType string             // payload Type while over != nil
+	actions   driver.DragActions // offered actions while over != nil
+	operation int                // negotiated DragOperation while over != nil
+	lastLocal driver.Point       // last view-local point reported to over
+	lastPage  driver.Point       // last root/modal page point reported to over
 }
 
 // maxValueDropBytes caps cross-process async stream reads so a hostile or
@@ -41,8 +48,10 @@ func (w *window) setValueDropProps(v *view, hadAccept bool) {
 	case hadAccept && !hasAccept:
 		w.valueDrop.views--
 	}
-	if w.valueDrop.over == v && !driver.AcceptsValueDrop(&v.props, w.valueDrop.valueType) {
-		w.setValueDropOver(nil, "", driver.Point{}, driver.Point{})
+	if w.valueDrop.over == v {
+		if _, ok := driver.MatchesValueDrop(&v.props, w.valueDrop.valueType, w.valueDrop.actions); !ok || v.props.Disabled {
+			w.setValueDropOver(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
+		}
 	}
 }
 
@@ -53,12 +62,31 @@ func (w *window) forgetValueDestination(v *view) {
 	}
 	if w.valueDrop.over == v {
 		w.valueDrop.over = nil
+		w.valueDrop.sessionID = 0
 		w.valueDrop.valueType = ""
+		w.valueDrop.actions = 0
+		w.valueDrop.operation = driver.DragOperationNone
 	}
 	if v.props.AcceptsValueDrop {
 		w.valueDrop.views--
 		v.props.AcceptsValueDrop = false
 	}
+}
+
+// clearValueDropForSession leaves any hovered target across all open windows
+// tracking sessionID (for example when DragSession.Cancel runs).
+func clearValueDropForSession(sessionID uint64) {
+	if sessionID == 0 {
+		return
+	}
+	windowHandles.Range(func(_, value any) bool {
+		if w, ok := value.(*window); ok && w != nil && !w.closing.Load() {
+			if w.valueDrop.over != nil && w.valueDrop.sessionID == sessionID {
+				w.setValueDropOver(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
+			}
+		}
+		return true
+	})
 }
 
 // updateValueDropTarget installs GtkDropTargetAsync while at least one view
@@ -69,7 +97,7 @@ func (w *window) updateValueDropTarget() {
 	}
 	switch d := &w.valueDrop; {
 	case d.views > 0 && d.target == 0:
-		t := gtkDropTargetAsyncNew(0, gdkActionCopy|gdkActionMove)
+		t := gtkDropTargetAsyncNew(0, gdkActionCopy|gdkActionMove|gdkActionLink)
 		gtkEventControllerSetPropagationPhase(t, propagationPhaseCapture)
 		gSignalConnect(t, "accept", cbValueDropAccept, w.handle)
 		gSignalConnect(t, "drag-enter", cbValueDropEnter, w.handle)
@@ -79,22 +107,35 @@ func (w *window) updateValueDropTarget() {
 		gtkWidgetAddController(w.surface, t)
 		d.target = t
 	case d.views <= 0 && d.target != 0:
-		w.setValueDropOver(nil, "", driver.Point{}, driver.Point{})
+		w.setValueDropOver(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
 		gtkWidgetRemoveController(w.surface, d.target)
 		d.target = 0
 	}
 }
 
+func (w *window) clearValueDropController() {
+	d := &w.valueDrop
+	if d.target != 0 && w.surface != 0 {
+		gtkWidgetRemoveController(w.surface, d.target)
+	}
+	d.target = 0
+	d.over = nil
+	d.sessionID = 0
+	d.valueType = ""
+	d.actions = 0
+	d.operation = driver.DragOperationNone
+}
+
 // valueDropDestination returns the innermost enabled view under surface point
-// at accepting valueType, bounded by the topmost modal, along with its local
-// and page coordinates.
-func (w *window) valueDropDestination(at driver.Point, valueType string) (dest *view, local, page driver.Point) {
-	if valueType == "" {
-		return nil, driver.Point{}, driver.Point{}
+// at accepting valueType and offered actions, bounded by the topmost modal,
+// along with its negotiated single action and local/page coordinates.
+func (w *window) valueDropDestination(at driver.Point, valueType string, offered driver.DragActions) (dest *view, action driver.DragActions, local, page driver.Point) {
+	if valueType == "" || offered == 0 {
+		return nil, 0, driver.Point{}, driver.Point{}
 	}
 	root := w.view(w.root)
 	if root == nil {
-		return nil, driver.Point{}, driver.Point{}
+		return nil, 0, driver.Point{}, driver.Point{}
 	}
 	scope := topModal(root)
 	hitPt := at
@@ -105,33 +146,37 @@ func (w *window) valueDropDestination(at driver.Point, valueType string) (dest *
 		page = scope.surfacePoint(at)
 	}
 	for v := hit(scope, hitPt, func(*view) bool { return true }); v != nil; v = v.parent {
-		if driver.MatchesValueDropType(&v.props, valueType) {
+		if act, ok := driver.MatchesValueDrop(&v.props, valueType, offered); ok {
 			if v.props.Disabled {
-				return nil, driver.Point{}, driver.Point{}
+				return nil, 0, driver.Point{}, driver.Point{}
 			}
-			return v, v.surfacePoint(at), page
+			return v, act, v.surfacePoint(at), page
 		}
 		if v == scope {
 			break
 		}
 	}
-	return nil, driver.Point{}, driver.Point{}
+	return nil, 0, driver.Point{}, driver.Point{}
 }
 
 // setValueDropOver transitions the hovered value-drop destination, reporting
 // EventValueDragLeave, EventValueDragEnter or EventValueDragMove.
-func (w *window) setValueDropOver(v *view, valueType string, local, page driver.Point) {
+func (w *window) setValueDropOver(v *view, sessionID uint64, valueType string, data []byte, offered driver.DragActions, op int, local, page driver.Point) {
 	d := &w.valueDrop
 	old := d.over
 	if old == v {
 		if v != nil && !v.deleted {
+			d.sessionID = sessionID
 			d.valueType = valueType
+			d.actions = offered
+			d.operation = op
 			d.lastLocal = local
 			d.lastPage = page
 			w.engine.Dispatch(driver.Event{
 				Kind:  driver.EventValueDragMove,
 				ID:    v.id,
 				Text:  valueType,
+				Data:  &driver.ValueDragPayload{SessionID: sessionID, Data: bytes.Clone(data), Actions: offered, Operation: op},
 				Point: local,
 				Page:  page,
 			})
@@ -143,95 +188,134 @@ func (w *window) setValueDropOver(v *view, valueType string, local, page driver.
 			Kind:  driver.EventValueDragLeave,
 			ID:    old.id,
 			Text:  d.valueType,
+			Data:  &driver.ValueDragPayload{SessionID: d.sessionID, Actions: d.actions, Operation: d.operation},
 			Point: d.lastLocal,
 			Page:  d.lastPage,
 		})
 	}
 	d.over = v
 	if v == nil {
+		d.sessionID = 0
 		d.valueType = ""
+		d.actions = 0
+		d.operation = driver.DragOperationNone
 		d.lastLocal = driver.Point{}
 		d.lastPage = driver.Point{}
 		return
 	}
+	d.sessionID = sessionID
 	d.valueType = valueType
+	d.actions = offered
+	d.operation = op
 	d.lastLocal = local
 	d.lastPage = page
 	w.engine.Dispatch(driver.Event{
 		Kind:  driver.EventValueDragEnter,
 		ID:    v.id,
 		Text:  valueType,
+		Data:  &driver.ValueDragPayload{SessionID: sessionID, Data: bytes.Clone(data), Actions: offered, Operation: op},
 		Point: local,
 		Page:  page,
 	})
 }
 
-func chosenValueDropAction(offered uint32) uint32 {
-	switch {
-	case offered&gdkActionMove != 0:
-		return gdkActionMove
-	case offered&gdkActionCopy != 0:
-		return gdkActionCopy
-	default:
-		return 0
+type resolvedDrop struct {
+	sessionID uint64
+	valueType string
+	mime      string
+	data      []byte
+	offered   driver.DragActions
+	inProcess bool
+}
+
+// resolveValueDrop inspects drop via synchronous in-process gdk_drop_get_drag
+// lookup first, falling back to cross-process MIME inspection.
+func resolveValueDrop(drop uintptr) (resolvedDrop, bool) {
+	if drop == 0 {
+		return resolvedDrop{}, false
 	}
+	if gdkDropGetDrag != nil {
+		if drag := gdkDropGetDrag(drop); drag != 0 {
+			if sess, ok := activeDragByGdk[drag]; ok {
+				if sess.ended || sess.cancelledByApp {
+					return resolvedDrop{}, false
+				}
+				return resolvedDrop{
+					sessionID: sess.sessionID,
+					valueType: sess.typ,
+					mime:      driver.EncodeDragValueMIME(sess.typ),
+					data:      sess.data,
+					offered:   sess.actions,
+					inProcess: true,
+				}, true
+			}
+		}
+	}
+	valueType, mime, ok := valueDropType(drop)
+	if !ok {
+		return resolvedDrop{}, false
+	}
+	var offered driver.DragActions
+	if gdkDropGetActions != nil {
+		offered = driverDragActionsFromGDK(gdkDropGetActions(drop))
+	}
+	return resolvedDrop{
+		valueType: valueType,
+		mime:      mime,
+		offered:   offered,
+	}, true
 }
 
 func (w *window) valueDragOver(drop uintptr, at driver.Point) uint32 {
-	valueType, _, ok := valueDropType(drop)
+	rd, ok := resolveValueDrop(drop)
 	if !ok {
-		w.setValueDropOver(nil, "", driver.Point{}, driver.Point{})
+		w.setValueDropOver(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
 		return 0
 	}
-	v, local, page := w.valueDropDestination(at, valueType)
-	if v == nil {
-		w.setValueDropOver(nil, "", driver.Point{}, driver.Point{})
+	v, act, local, page := w.valueDropDestination(at, rd.valueType, rd.offered)
+	if v == nil || act == 0 {
+		w.setValueDropOver(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
 		return 0
 	}
-	action := chosenValueDropAction(gdkDropGetActions(drop))
-	if action == 0 {
-		w.setValueDropOver(nil, "", driver.Point{}, driver.Point{})
-		return 0
-	}
-	w.setValueDropOver(v, valueType, local, page)
-	return action
+	op := driver.DragActionOperation(act)
+	w.setValueDropOver(v, rd.sessionID, rd.valueType, rd.data, rd.offered, op, local, page)
+	return gdkDragActions(act)
 }
 
 func (w *window) handleValueDrop(drop uintptr, at driver.Point) bool {
-	valueType, mime, ok := valueDropType(drop)
+	rd, ok := resolveValueDrop(drop)
 	if !ok {
-		w.setValueDropOver(nil, "", driver.Point{}, driver.Point{})
+		w.setValueDropOver(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
 		return false
 	}
-	v, local, page := w.valueDropDestination(at, valueType)
-	if v == nil {
-		w.setValueDropOver(nil, "", driver.Point{}, driver.Point{})
+	v, act, local, page := w.valueDropDestination(at, rd.valueType, rd.offered)
+	if v == nil || act == 0 {
+		w.setValueDropOver(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
 		return false
 	}
-	action := chosenValueDropAction(gdkDropGetActions(drop))
-	if action == 0 {
-		w.setValueDropOver(nil, "", driver.Point{}, driver.Point{})
-		return false
-	}
+	op := driver.DragActionOperation(act)
+	gdkAct := gdkDragActions(act)
 	if w.valueDrop.over != v {
-		w.setValueDropOver(v, valueType, local, page)
+		w.setValueDropOver(v, rd.sessionID, rd.valueType, rd.data, rd.offered, op, local, page)
+	} else {
+		w.valueDrop.lastLocal = local
+		w.valueDrop.lastPage = page
+		w.valueDrop.operation = op
 	}
-	// Fast synchronous path for same-process cross-window drags.
-	if drag := gdkDropGetDrag(drop); drag != 0 {
-		if val, found := activeValueDrags[drag]; found && val.Type == valueType {
-			w.deliverValueDrop(v, valueType, bytes.Clone(val.Data), local, page)
-			gdkDropFinish(drop, action)
-			return true
-		}
+	// Fast synchronous path for in-process same-surface and cross-window drags.
+	if rd.inProcess {
+		w.deliverValueDrop(v, rd.sessionID, rd.valueType, bytes.Clone(rd.data), rd.offered, op, local, page)
+		gdkDropFinish(drop, gdkAct)
+		return true
 	}
 	// Cross-process fallback: read raw MIME bytes asynchronously from GdkDrop.
 	gObjectRef(drop)
-	mimes := stringArray([]string{mime})
+	mimes := stringArray([]string{rd.mime})
 	gdkDropReadAsync(drop, mimes.array(), 0, 0, cbAsync, async(func(source, result uintptr) {
 		stream := gdkDropReadFinish(source, result, 0, 0)
 		if stream == 0 {
 			if !w.closing.Load() {
-				w.setValueDropOver(nil, "", driver.Point{}, driver.Point{})
+				w.setValueDropOver(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
 			}
 			gdkDropFinish(drop, 0)
 			gObjectUnref(drop)
@@ -243,19 +327,19 @@ func (w *window) handleValueDrop(drop uintptr, at driver.Point) bool {
 			gObjectUnref(drop)
 			return
 		}
-		w.readValueDropChunk(drop, stream, v, valueType, local, page, action, nil)
+		w.readValueDropChunk(drop, stream, v, rd.valueType, rd.offered, op, gdkAct, local, page, nil)
 	}))
 	runtime.KeepAlive(mimes)
 	return true
 }
 
-func (w *window) readValueDropChunk(drop, stream uintptr, v *view, valueType string, local, page driver.Point, action uint32, buf []byte) {
+func (w *window) readValueDropChunk(drop, stream uintptr, v *view, valueType string, offered driver.DragActions, op int, gdkAct uint32, local, page driver.Point, buf []byte) {
 	gInputStreamReadBytesAsync(stream, valueDropReadChunk, 0, 0, cbAsync, async(func(source, result uintptr) {
 		b := gInputStreamReadBytesFinish(source, result, 0)
 		if b == 0 {
 			closePasteStream(stream)
 			if !w.closing.Load() {
-				w.setValueDropOver(nil, "", driver.Point{}, driver.Point{})
+				w.setValueDropOver(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
 			}
 			gdkDropFinish(drop, 0)
 			gObjectUnref(drop)
@@ -267,11 +351,11 @@ func (w *window) readValueDropChunk(drop, stream uintptr, v *view, valueType str
 			gBytesUnref(b)
 			closePasteStream(stream)
 			if !w.closing.Load() && !v.deleted && driver.AcceptsValueDrop(&v.props, valueType) {
-				w.deliverValueDrop(v, valueType, buf, local, page)
-				gdkDropFinish(drop, action)
+				w.deliverValueDrop(v, 0, valueType, buf, offered, op, local, page)
+				gdkDropFinish(drop, gdkAct)
 			} else {
 				if !w.closing.Load() {
-					w.setValueDropOver(nil, "", driver.Point{}, driver.Point{})
+					w.setValueDropOver(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
 				}
 				gdkDropFinish(drop, 0)
 			}
@@ -284,33 +368,33 @@ func (w *window) readValueDropChunk(drop, stream uintptr, v *view, valueType str
 			gBytesUnref(b)
 			closePasteStream(stream)
 			if !w.closing.Load() {
-				w.setValueDropOver(nil, "", driver.Point{}, driver.Point{})
+				w.setValueDropOver(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
 			}
 			gdkDropFinish(drop, 0)
 			gObjectUnref(drop)
 			return
 		}
 		gBytesUnref(b)
-		w.readValueDropChunk(drop, stream, v, valueType, local, page, action, buf)
+		w.readValueDropChunk(drop, stream, v, valueType, offered, op, gdkAct, local, page, buf)
 	}))
 }
 
-func (w *window) deliverValueDrop(v *view, valueType string, data []byte, local, page driver.Point) {
+func (w *window) deliverValueDrop(v *view, sessionID uint64, valueType string, data []byte, offered driver.DragActions, op int, local, page driver.Point) {
 	w.engine.Dispatch(driver.Event{
 		Kind:  driver.EventValueDrop,
 		ID:    v.id,
 		Text:  valueType,
-		Data:  data,
+		Data:  &driver.ValueDragPayload{SessionID: sessionID, Data: data, Actions: offered, Operation: op},
 		Point: local,
 		Page:  page,
 	})
-	w.setValueDropOver(nil, "", driver.Point{}, driver.Point{})
+	w.setValueDropOver(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
 }
 
 // valueDropType inspects drop's GdkContentFormats for an NSGo value MIME type
-// and returns the decoded DragValue.Type and the raw MIME string.
+// and returns the decoded payload Type and the raw MIME string.
 func valueDropType(drop uintptr) (valueType, mime string, ok bool) {
-	if drop == 0 {
+	if drop == 0 || gdkDropGetFormats == nil || gdkContentFormatsGetMimeTypes == nil {
 		return "", "", false
 	}
 	formats := gdkDropGetFormats(drop)
@@ -340,7 +424,7 @@ func valueDropAcceptCallback(target, drop, data uintptr) int32 {
 	if w == nil || w.closing.Load() {
 		return 0
 	}
-	_, _, ok := valueDropType(drop)
+	_, ok := resolveValueDrop(drop)
 	return boolInt(ok)
 }
 
@@ -354,7 +438,7 @@ func valueDropMotionCallback(target, drop uintptr, x, y float64, data uintptr) u
 
 func valueDropLeaveCallback(target, drop, data uintptr) {
 	if w := windowOf(data); w != nil && !w.closing.Load() {
-		w.setValueDropOver(nil, "", driver.Point{}, driver.Point{})
+		w.setValueDropOver(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
 	}
 }
 

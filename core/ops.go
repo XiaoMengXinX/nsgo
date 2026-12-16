@@ -1,12 +1,50 @@
 package core
 
 import (
-	"bytes"
 	"fmt"
 	"slices"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
 )
+
+// ElementKind names the host element kind of an Element (matching NSH's
+// ops.rs Tag).
+type ElementKind uint8
+
+const (
+	ElementRegion ElementKind = iota
+	ElementView
+	ElementText
+	ElementScroll
+	ElementInput
+	ElementImage
+)
+
+// elementState holds optional per-prop composition state for an Element when
+// independent layers (inline style + state style overrides, class + classList,
+// Scroll NoShrink, or Input InputSource) are combined without retaining full
+// props structs. Plain elements leave nodeExtra.elemState nil.
+type elementState struct {
+	inline          *Style // inline base style before state overrides/noShrink (always non-nil)
+	states          [stateCount]*Style
+	hasStates       uint16
+	hasClassList    bool
+	class           string
+	classList       string
+	noShrink        bool
+	inputSource     string
+	keepInputSource bool
+	inputFocus      func()
+	inputBlur       func()
+}
+
+func (n *node) ownElemState() *elementState {
+	ex := n.ownExtra()
+	if ex.elemState == nil {
+		ex.elemState = &elementState{inline: n.base}
+	}
+	return ex.elemState
+}
 
 // Element is an element built one change at a time, as nsh-core's
 // operations (ops.rs) build what NSH's renderer runs: for a renderer
@@ -20,6 +58,89 @@ type Element struct {
 	released bool
 }
 
+// NewElementOf returns a detached element of kind with default (zero) props,
+// allocating no props struct (matching NSH's Op::Create). Update its properties
+// incrementally with SetStyle, SetSharedStyle, SetStateStyle, SetClass,
+// SetClassList, SetText, SetSpans, SetProp or SetProps.
+//
+// The element belongs to the running owner (cx.current()) and its surface tree,
+// so a renderer holding one scope creates elements in whichever window or panel
+// Window.Mount or Scope.Run is running in.
+func NewElementOf(cx *Scope, kind ElementKind) *Element {
+	owner := cx.current()
+	t := owner.tree()
+	var n *node
+	switch kind {
+	case ElementRegion:
+		n = t.newRegion(nil, owner)
+	case ElementView:
+		n = t.newNode(driver.KindView, nil, owner)
+	case ElementText:
+		n = t.newNode(driver.KindText, nil, owner)
+		n.props = &defaultTextProps
+		n.text = &textNode{minWidth: -1, stale: true}
+	case ElementScroll:
+		n = t.newNode(driver.KindScroll, nil, owner)
+		sc := &scrollNode{}
+		sc.config.MinZoomScale = 1
+		sc.config.MaxZoomScale = 1
+		sc.config.ZoomScale = 1
+		sc.zoom = 1
+		n.ownExtra().scroll = sc
+		t.scrolls = append(t.scrolls, n)
+	case ElementInput:
+		n = t.newNode(driver.KindInput, nil, owner)
+		n.ownProps().Role = RoleTextField
+		in := &inputNode{}
+		n.ownExtra().input = in
+		t.bindInputTheme(owner, n)
+	case ElementImage:
+		enableService(t, driver.ImageEnabler.EnableImages)
+		n = t.newNode(driver.KindImage, nil, owner)
+		n.ownProps().Role = RoleImage
+		n.ownExtra().image = &imageNode{}
+	default:
+		panic(fmt.Sprintf("core: unknown ElementKind %d", kind))
+	}
+	e := &Element{t: t, n: n, owner: owner}
+	n.flags |= flagElement
+	owner.addCleanup(e.Release)
+	return e
+}
+
+// Kind returns the element's host kind.
+func (e *Element) Kind() ElementKind {
+	if e == nil || e.n == nil {
+		return ElementRegion
+	}
+	switch e.n.kind {
+	case driver.KindView:
+		return ElementView
+	case driver.KindText:
+		return ElementText
+	case driver.KindScroll:
+		return ElementScroll
+	case driver.KindInput:
+		return ElementInput
+	case driver.KindImage:
+		return ElementImage
+	default:
+		return ElementRegion
+	}
+}
+
+// Ref returns a Ref bound to e, allocating it lazily on first call.
+// Returns nil when e is nil or has been released.
+func (e *Element) Ref() *Ref {
+	if e == nil || e.n == nil || e.n.deleted {
+		return nil
+	}
+	if e.n.ref == nil {
+		e.n.ref = &Ref{t: e.t, n: e.n}
+	}
+	return e.n.ref
+}
+
 // NewElement returns a detached element whose props are props: a View, a
 // Text, a Scroll, an Input or an Image. Its functions are read when it is made and on each Set, never
 // bound: the renderer binds what changes itself. With nil props it is
@@ -29,34 +150,27 @@ type Element struct {
 // so a renderer holding one scope creates elements in whichever window or panel
 // Window.Mount or Scope.Run is running in.
 func NewElement(cx *Scope, props Node) *Element {
-	owner := cx.current()
-	t := owner.tree()
-	var n *node
+	var kind ElementKind
 	switch props.(type) {
 	case nil:
-		n = t.newRegion(nil, owner)
+		kind = ElementRegion
 	case View:
-		n = t.newNode(driver.KindView, nil, owner)
+		kind = ElementView
 	case Text:
-		n = t.newNode(driver.KindText, nil, owner)
+		kind = ElementText
 	case Scroll:
-		n = t.newNode(driver.KindScroll, nil, owner)
-		n.ownExtra().scroll = &scrollNode{}
-		t.scrolls = append(t.scrolls, n)
+		kind = ElementScroll
 	case Input:
-		n = t.newNode(driver.KindInput, nil, owner)
+		kind = ElementInput
 	case Image:
-		enableService(t, driver.ImageEnabler.EnableImages)
-		n = t.newNode(driver.KindImage, nil, owner)
+		kind = ElementImage
 	default:
 		panic(fmt.Sprintf("core: no element of %T", props))
 	}
-	e := &Element{t: t, n: n, owner: owner}
-	n.ownExtra().elem = e
+	e := NewElementOf(cx, kind)
 	if props != nil {
 		e.Set(props)
 	}
-	owner.addCleanup(e.Release)
 	return e
 }
 
@@ -69,6 +183,9 @@ func (e *Element) Set(props Node) {
 	t, n := e.t, e.n
 	if n.deleted {
 		return
+	}
+	if n.nodeExtra != &zeroExtra && n.nodeExtra.elemState != nil {
+		n.nodeExtra.elemState = nil
 	}
 	t.within(e.owner, func() {
 		switch v := props.(type) {
@@ -135,6 +252,7 @@ func (e *Element) Release() {
 		return
 	}
 	e.released = true
+	e.n.flags &^= flagElement
 	e.t.detach(e.n)
 	e.t.discard(e.n)
 }
@@ -266,13 +384,6 @@ func (t *Tree) setView(n *node, v View) {
 			p.DragFiles = &files
 		}
 	}
-	p.DragValue = nil
-	if v.Desktop.DragValue != nil {
-		if val := v.Desktop.DragValue(); val.Type != "" {
-			snapshot := driver.DragValue{Type: val.Type, Data: bytes.Clone(val.Data)}
-			p.DragValue = &snapshot
-		}
-	}
 	n.setProps(p)
 	var part PartStates
 	if v.PartStates != nil {
@@ -320,20 +431,43 @@ func (t *Tree) setText(cx *Scope, n *node, v Text) {
 	if v.SpansFunc != nil {
 		spans = v.SpansFunc()
 	}
-	// Attachments are views of the text's, made again, as is the host of
-	// its spans' tooltips.
-	for _, c := range n.children {
-		t.discard(c)
+	t.setTextSpans(cx, n, tn, spans)
+	tn.content, tn.maxLines, tn.ellipsize = content, v.MaxLines, v.EllipsizeMode
+	tn.noScale, tn.maxScale = v.NoFontScaling, v.MaxFontSizeMultiplier
+	if scale := max(v.MinimumFontScale, 0.1); tn.fit != v.AdjustsFontSizeToFit || tn.minScale != scale {
+		tn.fit, tn.minScale = v.AdjustsFontSizeToFit, scale
+		tn.dropTextLayout()
+		tn.resent = true
 	}
-	clear(n.children)
-	n.children = n.children[:0]
-	t.childrenChanged(n)
+	tn.lines = v.OnTextLayout
+	tn.selectable = v.Selectable
+	tn.stale = true
+	t.followSpanClasses(n)
+	t.restyled(n)
+}
+
+func (t *Tree) clearTextSpans(n *node, tn *textNode) {
+	if len(n.children) > 0 {
+		for _, c := range n.children {
+			t.discard(c)
+		}
+		clear(n.children)
+		n.children = n.children[:0]
+		t.childrenChanged(n)
+	}
 	if tip := tn.spanTip(); tip != nil {
 		tip.cx.Dispose()
 		tn.mouse.tip = nil
 	}
-	clear(tn.spans)
-	tn.spans, tn.attachments = tn.spans[:0], 0
+	if len(tn.spans) > 0 {
+		clear(tn.spans)
+		tn.spans = tn.spans[:0]
+	}
+	tn.attachments = 0
+}
+
+func (t *Tree) setTextSpans(cx *Scope, n *node, tn *textNode, spans []Span) {
+	t.clearTextSpans(n, tn)
 	for _, sp := range spans {
 		style := sp.Style
 		if sp.StyleFunc != nil {
@@ -364,18 +498,6 @@ func (t *Tree) setText(cx *Scope, n *node, v Text) {
 		tn.spans = append(tn.spans, textSpan(sp, s, style, cls))
 		t.listenForSpan(cx, n, &tn.spans[len(tn.spans)-1])
 	}
-	tn.content, tn.maxLines, tn.ellipsize = content, v.MaxLines, v.EllipsizeMode
-	tn.noScale, tn.maxScale = v.NoFontScaling, v.MaxFontSizeMultiplier
-	if scale := max(v.MinimumFontScale, 0.1); tn.fit != v.AdjustsFontSizeToFit || tn.minScale != scale {
-		tn.fit, tn.minScale = v.AdjustsFontSizeToFit, scale
-		tn.dropTextLayout()
-		tn.resent = true
-	}
-	tn.lines = v.OnTextLayout
-	tn.selectable = v.Selectable
-	tn.stale = true
-	t.followSpanClasses(n)
-	t.restyled(n)
 }
 
 // setScroll sets scroll view n's parts from v, reading its functions
@@ -433,8 +555,17 @@ func (t *Tree) setScroll(n *node, v Scroll) {
 // a Value makes it controlled, following the value of the last Set.
 func (t *Tree) setInput(n *node, v Input) {
 	t.setLabels(n, nil, v.LabelledBy)
-	t.bindActiveDescendant(nil, n, v.ActiveDescendant, v.ActiveDescendantFunc)
-	t.bindControls(nil, n, v.Controls, v.ControlsFunc)
+	activeFn, controlsFn := v.ActiveDescendantFunc, v.ControlsFunc
+	if v.Suggest != nil {
+		if v.ActiveDescendant == nil && activeFn == nil {
+			activeFn = v.Suggest.ActiveDescendant
+		}
+		if len(v.Controls) == 0 && controlsFn == nil {
+			controlsFn = v.Suggest.Controls
+		}
+	}
+	t.bindActiveDescendant(nil, n, v.ActiveDescendant, activeFn)
+	t.bindControls(nil, n, v.Controls, controlsFn)
 	base := v.Style
 	if v.StyleFunc != nil {
 		base = base.Merge(v.StyleFunc())

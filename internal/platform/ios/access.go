@@ -113,6 +113,9 @@ func (v *view) setProps(p *driver.ViewProps) {
 	if v.propsSet && p.Label != old.Label {
 		v.announceLive(p.Label)
 	}
+	if p.ActiveDescendant != old.ActiveDescendant && p.ActiveDescendant != 0 && (v.surface == nil || !v.surface.inBatch) {
+		v.announceActiveDescendant(old.ActiveDescendant)
+	}
 	v.propsSet = true
 }
 
@@ -229,6 +232,25 @@ func (v *view) parent() *view {
 
 func (v *view) announceLive(text string) {
 	if v.viewProps().LiveRegion != driver.LiveRegionNone && v.kind != driver.KindText && text != "" {
+		uiAccessibilityPost(announcement, apple.NSString(text))
+	}
+}
+
+// announceActiveDescendant speaks the newly active option via VoiceOver without
+// moving keyboard focus or VoiceOver cursor out of the input.
+func (v *view) announceActiveDescendant(prevActive driver.NodeID) {
+	if v.surface == nil {
+		return
+	}
+	id := v.viewProps().ActiveDescendant
+	if id == 0 || int(id) >= len(v.surface.views) {
+		return
+	}
+	target := v.surface.views[id]
+	if target == nil {
+		return
+	}
+	if text := activeDescendantAnnouncement(id, prevActive, target.spokenLabel(), v.surface.batchAnnounced); text != "" {
 		uiAccessibilityPost(announcement, apple.NSString(text))
 	}
 }

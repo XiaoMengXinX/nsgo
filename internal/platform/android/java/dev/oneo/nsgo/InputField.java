@@ -68,6 +68,7 @@ final class InputField extends EditText {
     /** The text as last reported or set. */
     private String known = "";
     private boolean multiline;
+    private boolean readonly, disabled;
     private int maxLength;
     private InputFilter.LengthFilter lengthFilter;
     private int submit = BLUR_AND_SUBMIT;
@@ -463,6 +464,8 @@ final class InputField extends EditText {
         }
         if (getImeOptions() != ime) setImeOptions(ime);
         applyMaxLength(maxLength, lineModeChanged);
+        this.readonly = readonly;
+        this.disabled = disabled;
         // Without a key listener the field takes no input but still selects.
         if (readonly) setKeyListener(null);
         setEnabled(!disabled);
@@ -654,6 +657,127 @@ final class InputField extends EditText {
         applying = false;
         selStart = getSelectionStart();
         selEnd = getSelectionEnd();
+    }
+
+    /**
+     * ItemInsertText: replaces the current selection (or inserts at a collapsed
+     * caret) with plain text in one native {@link Editable#replace} edit obeying
+     * single-line, maxLength, readonly and disabled rules without re-triggering
+     * paste or key-press events, keeping the editable's undo filter active.
+     */
+    void insertText(String text) {
+        if (readonly || disabled || !isEnabled()) return;
+        if (inComposition) {
+            endComposition();
+        }
+        Editable editable = getText();
+        if (editable == null) return;
+        String current = editable.toString();
+        int curLen = current.length();
+        int rawA = getSelectionStart();
+        int rawB = getSelectionEnd();
+        if (rawA < 0 || rawB < 0) {
+            rawA = selStart >= 0 ? selStart : curLen;
+            rawB = selEnd >= 0 ? selEnd : rawA;
+        }
+        int rawStart = Math.min(Math.max(Math.min(rawA, rawB), 0), curLen);
+        int rawEnd = Math.min(Math.max(Math.max(rawA, rawB), rawStart), curLen);
+        int start = alignUTF16(current, rawStart);
+        int end = alignUTF16(current, rawEnd);
+        if (end < start) end = start;
+
+        int replaced = end - start;
+        String insert = text == null ? "" : text;
+        String kept;
+        if (insert.isEmpty()) {
+            if (replaced == 0) return;
+            kept = "";
+        } else {
+            String normalized = multiline ? insert : singleLine(insert);
+            if (maxLength > 0) {
+                int room = maxLength - (curLen - replaced);
+                if (room <= 0) return;
+                kept = clipUTF16(normalized, room);
+                if (kept.isEmpty()) return;
+            } else {
+                kept = normalized;
+            }
+        }
+
+        int prevSelStart = selStart, prevSelEnd = selEnd;
+        applying = true;
+        beginBatchEdit();
+        try {
+            editable.replace(start, end, kept);
+            int caret = Math.min(start + kept.length(), editable.length());
+            setSelection(caret, caret);
+        } finally {
+            endBatchEdit();
+            applying = false;
+        }
+        String after = editable.toString();
+        boolean changed = !after.equals(known);
+        if (changed) {
+            known = after;
+            count++;
+            listener.send(Protocol.EVENT_CHANGE_TEXT, count, 0, after, false);
+        }
+        int newStart = getSelectionStart(), newEnd = getSelectionEnd();
+        if (newStart != prevSelStart || newEnd != prevSelEnd) {
+            selStart = newStart;
+            selEnd = newEnd;
+            if (listener.has(Protocol.EVENT_SELECTION_CHANGE)) {
+                listener.send(Protocol.EVENT_SELECTION_CHANGE, Math.max(newStart, newEnd), Math.min(newStart, newEnd), "", false);
+            }
+        }
+        if ((changed || newStart != prevSelStart || newEnd != prevSelEnd) && !caretPosted) {
+            caretPosted = true;
+            post(() -> {
+                caretPosted = false;
+                caretMoved();
+            });
+        }
+    }
+
+    /** Aligns a UTF-16 offset to a Unicode scalar boundary, matching driver.UTF16Offset. */
+    private static int alignUTF16(String s, int units) {
+        if (units <= 0) return 0;
+        if (units >= s.length()) return s.length();
+        if (Character.isHighSurrogate(s.charAt(units - 1)) && Character.isLowSurrogate(s.charAt(units))) {
+            return units + 1;
+        }
+        return units;
+    }
+
+    /** Cuts s to at most maxUnits UTF-16 code units without splitting a surrogate pair. */
+    private static String clipUTF16(String s, int maxUnits) {
+        if (maxUnits <= 0) return "";
+        if (s.length() <= maxUnits) return s;
+        int cut = maxUnits;
+        if (cut > 0 && Character.isHighSurrogate(s.charAt(cut - 1)) && Character.isLowSurrogate(s.charAt(cut))) {
+            cut--;
+        }
+        return s.substring(0, cut);
+    }
+
+    /** Replaces line breaks with single spaces, matching driver.SingleLine. */
+    private static String singleLine(String s) {
+        StringBuilder out = null;
+        int n = s.length();
+        for (int i = 0; i < n; i++) {
+            char c = s.charAt(i);
+            if (c != '\n' && c != '\r') {
+                if (out != null) out.append(c);
+                continue;
+            }
+            if (out == null) {
+                out = new StringBuilder(n);
+                out.append(s, 0, i);
+            }
+            if (c == '\r' && i + 1 < n && s.charAt(i + 1) == '\n') i++;
+            out.append(' ');
+        }
+        return out == null ? s : out.toString();
     }
 
     /**

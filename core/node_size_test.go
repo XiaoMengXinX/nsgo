@@ -149,8 +149,8 @@ func TestNodeFootprint(t *testing.T) {
 	if mixedPerNode > 2600 {
 		t.Errorf("2000-mixed-rows = %.1f B/node, want <= 2600 B/node", mixedPerNode)
 	}
-	if classedPerNode > 2500 {
-		t.Errorf("2000-classed-views = %.1f B/node, want <= 2500 B/node", classedPerNode)
+	if classedPerNode > 1600 {
+		t.Errorf("2000-classed-views = %.1f B/node, want <= 1600 B/node", classedPerNode)
 	}
 	if reactivePerNode > 4500 {
 		t.Errorf("2000-reactive-views = %.1f B/node, want <= 4500 B/node", reactivePerNode)

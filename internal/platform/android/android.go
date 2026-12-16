@@ -333,6 +333,7 @@ type surface struct {
 	compressedASTC      atomic.Bool
 	scrollTargetCap     atomic.Bool
 	panScrollHandoffCap atomic.Bool
+	activeDescendantCap atomic.Bool
 	imageStillCap       atomic.Bool
 	deviceCredentialCap atomic.Bool
 	headerSearchCap     atomic.Bool
@@ -839,6 +840,7 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 			s.compressedASTC.Store(sixth&capCompressedASTC != 0)
 			s.scrollTargetCap.Store(sixth&capScrollTarget != 0)
 			s.panScrollHandoffCap.Store(seventh&capPanScrollHandoff != 0)
+			s.activeDescendantCap.Store(seventh&capActiveDescendant != 0)
 			s.imageStillCap.Store(sixth&capImageStill != 0)
 			s.deviceCredentialCap.Store(sixth&capDeviceCredential != 0)
 			s.headerSearchCap.Store(sixth&capHeaderSearch != 0)
@@ -2086,6 +2088,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 	allItems := b.Items
 	notifyImgFn, notifyImgEnabled := andNotificationImage.Get()
 	notifyImgExt := notifyImgEnabled && s.notificationImageCap.Load()
+	insertTextCap := s.protocolFeatures.Load()&featInsertText != 0
 	outsideBatch := func(it driver.MountItem) bool {
 		return it.Kind == driver.ItemRevealFile || it.Kind == driver.ItemTrashFile ||
 			it.Kind == driver.ItemOpenDirectory || it.Kind == driver.ItemReleaseDirectory ||
@@ -2094,6 +2097,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 			it.Kind == driver.ItemNowPlaying || it.Kind == driver.ItemAgeRange ||
 			it.Kind == driver.ItemPurchase || it.Kind == driver.ItemTrimMemory ||
 			it.Kind == driver.ItemClearTextSelection ||
+			it.Kind == driver.ItemInsertText && !insertTextCap ||
 			it.Kind == driver.ItemImageInfo || it.Kind == driver.ItemImageCacheLimit ||
 			it.Kind == driver.ItemClearClipboard || it.Kind == driver.ItemSetClipboard && clipboardExt ||
 			it.Kind == driver.ItemShowNotification && notifyImgExt && hasNotificationImages(it.Notification()) ||
@@ -2215,7 +2219,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 		}
 		err := s.sendBatch(frames, func(w *writer) {
 			w.u32(v.id)
-			encodeBatchWith(w, batch, first, s.scrollTargetCap.Load(), s.panScrollHandoffCap.Load(), s.nativeCheckpointCap.Load(), s.imageStillCap.Load(), s.deviceCredentialCap.Load(), s.headerSearchCap.Load(), s.eventIDs.Load(), v.language, requests, nativeItems, shaderItems, canvasesMap)
+			encodeBatchFull(w, batch, first, s.scrollTargetCap.Load(), s.panScrollHandoffCap.Load(), s.activeDescendantCap.Load(), s.nativeCheckpointCap.Load(), s.imageStillCap.Load(), s.deviceCredentialCap.Load(), s.headerSearchCap.Load(), s.eventIDs.Load(), v.language, requests, nativeItems, shaderItems, canvasesMap)
 		})
 		if err != nil {
 			sendErr = err
@@ -2725,8 +2729,8 @@ func readMessageInto(r *bufio.Reader, scratch *[]byte) (byte, []byte, error) {
 }
 
 var (
-	defaultsOnce [4]sync.Once
-	defaultsVal  [4][]byte
+	defaultsOnce [8]sync.Once
+	defaultsVal  [8][]byte
 )
 
 // defaults are a new view's style and props as writeViewStyle and
@@ -2734,6 +2738,10 @@ var (
 // NsgoView starts each view it creates in them, with no events, so the
 // core sends neither for a view that keeps them.
 func defaults(sendScrollTarget, sendPanScrollHandoff bool) []byte {
+	return defaultsWith(sendScrollTarget, sendPanScrollHandoff, false)
+}
+
+func defaultsWith(sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant bool) []byte {
 	idx := 0
 	if sendScrollTarget {
 		idx |= 1
@@ -2741,11 +2749,14 @@ func defaults(sendScrollTarget, sendPanScrollHandoff bool) []byte {
 	if sendPanScrollHandoff {
 		idx |= 2
 	}
+	if sendActiveDescendant {
+		idx |= 4
+	}
 	defaultsOnce[idx].Do(func() {
 		style, props := driver.DefaultViewStyle, driver.ViewProps{}
 		var sw, pw writer
 		writeViewStyle(&sw, &style)
-		writeViewPropsCaps(&pw, &props, sendScrollTarget, sendPanScrollHandoff)
+		writeViewPropsFull(&pw, &props, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant)
 		var w writer
 		w.u32(uint32(len(sw.buf)))
 		w.buf = append(w.buf, sw.buf...)
@@ -2770,11 +2781,15 @@ func encodeBatch(w *writer, b *driver.MountBatch, first, sendScrollTarget, sendC
 }
 
 func encodeBatchWith(w *writer, b *driver.MountBatch, first, sendScrollTarget, sendPanScrollHandoff, sendCheckpoint, sendImageStill, sendDeviceCredential, sendHeaderSearch bool, ids *eventIDs, lang string, requests []uint32, nativeItems []nativeItem, shaderItems []shaderItem, canvasesMap map[int][]string) {
+	encodeBatchFull(w, b, first, sendScrollTarget, sendPanScrollHandoff, false, sendCheckpoint, sendImageStill, sendDeviceCredential, sendHeaderSearch, ids, lang, requests, nativeItems, shaderItems, canvasesMap)
+}
+
+func encodeBatchFull(w *writer, b *driver.MountBatch, first, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendCheckpoint, sendImageStill, sendDeviceCredential, sendHeaderSearch bool, ids *eventIDs, lang string, requests []uint32, nativeItems []nativeItem, shaderItems []shaderItem, canvasesMap map[int][]string) {
 	w.u32(uint32(b.Root))
 	writeLayoutAnimation(w, b.LayoutAnimation)
 	w.flags(first)
 	if first {
-		w.buf = append(w.buf, defaults(sendScrollTarget, sendPanScrollHandoff)...)
+		w.buf = append(w.buf, defaultsWith(sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant)...)
 	}
 	w.u32(uint32(len(b.Items)))
 	for i := range b.Items {
@@ -2835,6 +2850,8 @@ func encodeBatchWith(w *writer, b *driver.MountBatch, first, sendScrollTarget, s
 		case driver.ItemSelection:
 			w.u32(uint32(max(it.Selection.Start, 0)))
 			w.u32(uint32(max(it.Selection.End, 0)))
+		case driver.ItemInsertText:
+			w.str(it.Value)
 		case driver.ItemEditMenu:
 			w.bounds(it.Frame)
 			w.u32(it.Count)
@@ -2853,7 +2870,7 @@ func encodeBatchWith(w *writer, b *driver.MountBatch, first, sendScrollTarget, s
 		case driver.ItemEvents:
 			w.u64(ids.mask(it.Events))
 		case driver.ItemViewProps:
-			writeViewPropsCaps(w, it.ViewProps, sendScrollTarget, sendPanScrollHandoff)
+			writeViewPropsFull(w, it.ViewProps, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant)
 		case driver.ItemScrollConfig:
 			writeScrollConfig(w, it.Scroll())
 		case driver.ItemScrollContent:

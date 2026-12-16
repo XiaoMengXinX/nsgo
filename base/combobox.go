@@ -261,6 +261,7 @@ func (c Combobox) Render(cx *core.Scope) core.Node {
 	}
 	text := core.Input{Ref: field, Placeholder: c.Placeholder, NoAutoCorrect: true, ReadonlyFunc: disabled, Disabled: c.Disabled,
 		Role: core.RoleCombobox, Invalid: c.Invalid, Label: c.Label, Expanded: st.open, Class: c.InputClass, Style: c.InputStyle,
+		ActiveDescendantFunc: lb.activeDescendant, Controls: []*core.Ref{lb.listboxRef},
 		Value: func() string {
 			if typed.Get() || c.Multiple {
 				return lb.queryNow()

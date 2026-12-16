@@ -2,7 +2,7 @@
 //
 //	import _ "github.com/nsgo-dev/nsgo/gpu/headless"
 //
-// It links Metal on macOS and iOS, Direct3D 11 on Windows and OpenGL through EGL on Linux, and nothing elsewhere, where NewHardwareRenderer returns gpu.ErrUnsupported. It starts no app runtime, locks no thread to main and leaves os.Args alone. NSGo apps and nsgotest link the backend already.
+// It links Metal on macOS and iOS, Vulkan compute / OpenGL / Direct3D 11 on Windows, Vulkan compute / OpenGL through EGL on Linux, and Vulkan compute on Android, and nothing elsewhere, where NewHardwareRenderer returns gpu.ErrUnsupported. It starts no app runtime, locks no thread to main and leaves os.Args alone. NSGo apps and nsgotest link the backend already.
 //
 // Experimental: this package's API may change without a deprecation window
 // alongside package gpu (see api-stability.yaml).

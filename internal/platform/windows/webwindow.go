@@ -25,7 +25,7 @@ func (wv *webView) listenWindowRequests() bool {
 		// Set Handled even when no app callback is listening. Otherwise
 		// WebView2 creates a popup outside our navigation policy.
 		a.call(windowArgsPutHandled, 1)
-		if !wv.closed && wv.web == web {
+		if !wv.closed && !wv.terminated && wv.web == web {
 			wv.report(wv.config.OpenWindowEvent(driver.WebWindowRequest{
 				URL: a.getString(windowArgsGetURI), UserInitiated: a.getBool(windowArgsGetUserGesture)}))
 		}

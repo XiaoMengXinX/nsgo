@@ -1,7 +1,6 @@
 package nsgotest
 
 import (
-	"bytes"
 	"slices"
 	"time"
 
@@ -107,11 +106,9 @@ type ViewProps struct {
 	// DragFiles are the paths a drag on the view carries out of the app (core.DesktopViewProps.DragFiles), nil for none. The model owns a copy; read it with DragFileList. DragFilesMove lets the destination move them.
 	DragFiles     *[]string
 	DragFilesMove bool
-	// DragValue is the payload a drag on the view carries across desktop windows (core.DesktopViewProps.DragValue), nil for none. The model owns a copy. DragValueMove lets the destination move the value.
-	DragValue     *core.DragValue
-	DragValueMove bool
-	// AcceptsValueDrop reports whether the view accepts desktop value drops (core.DesktopViewProps.OnValueDrop != nil). DropValueTypes, when non-nil and non-empty, restricts accepted types; read it with DropValueTypeList.
+	// AcceptsValueDrop reports whether the view accepts desktop value drops (core.DesktopViewProps.OnValueDrop != nil). DropValueTypes, when non-nil and non-empty, restricts accepted types; read it with DropValueTypeList. DropValueActions restricts accepted DragActions (zero accepts any offered action).
 	AcceptsValueDrop bool
+	DropValueActions core.DragActions
 	DropValueTypes   *[]string
 }
 
@@ -123,7 +120,7 @@ func (p ViewProps) DragFileList() []string {
 	return *p.DragFiles
 }
 
-// DropValueTypeList returns the DragValue.Type names the view accepts, or nil when any type is accepted.
+// DropValueTypeList returns the payload Type names the view accepts, or nil when any type is accepted.
 func (p ViewProps) DropValueTypeList() []string {
 	if p.DropValueTypes == nil {
 		return nil
@@ -161,11 +158,6 @@ func viewProps(p driver.ViewProps) ViewProps {
 	if p.DragFiles != nil {
 		files := slices.Clone(*p.DragFiles)
 		dragFiles = &files
-	}
-	var dragValue *core.DragValue
-	if p.DragValue != nil {
-		cp := core.DragValue{Type: p.DragValue.Type, Data: bytes.Clone(p.DragValue.Data)}
-		dragValue = &cp
 	}
 	var dropValueTypes *[]string
 	if p.DropValueTypes != nil {
@@ -221,19 +213,13 @@ func viewProps(p driver.ViewProps) ViewProps {
 		Ripple:           ripple,
 		DragFiles:        dragFiles,
 		DragFilesMove:    p.DragFilesMove,
-		DragValue:        dragValue,
-		DragValueMove:    p.DragValueMove,
 		AcceptsValueDrop: p.AcceptsValueDrop,
+		DropValueActions: core.DragActions(p.DropValueActions),
 		DropValueTypes:   dropValueTypes,
 	}
 }
 
 func (p ViewProps) driverProps() driver.ViewProps {
-	var dragValue *driver.DragValue
-	if p.DragValue != nil {
-		dv := driver.DragValue{Type: p.DragValue.Type, Data: p.DragValue.Data}
-		dragValue = &dv
-	}
 	return driver.ViewProps{
 		Role:             p.Role,
 		Level:            p.Level,
@@ -283,9 +269,8 @@ func (p ViewProps) driverProps() driver.ViewProps {
 		Ripple:           p.Ripple,
 		DragFiles:        p.DragFiles,
 		DragFilesMove:    p.DragFilesMove,
-		DragValue:        dragValue,
-		DragValueMove:    p.DragValueMove,
 		AcceptsValueDrop: p.AcceptsValueDrop,
+		DropValueActions: driver.DragActions(p.DropValueActions),
 		DropValueTypes:   p.DropValueTypes,
 	}
 }

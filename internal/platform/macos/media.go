@@ -101,16 +101,16 @@ func (s *surface) activeDragValueType() string {
 }
 
 // valueDropTarget returns the innermost enabled view at info's location
-// accepting valueType, bounded by the topmost modal, along with its local and
-// page coordinates.
-func (s *surface) valueDropTarget(info objc.ID, valueType string) (*view, driver.Point, driver.Point) {
-	if valueType == "" {
-		return nil, driver.Point{}, driver.Point{}
+// accepting valueType and offered actions, bounded by the topmost modal, along
+// with its negotiated single action and local/page coordinates.
+func (s *surface) valueDropTarget(info objc.ID, valueType string, offered driver.DragActions) (*view, driver.DragActions, driver.Point, driver.Point) {
+	if valueType == "" || offered == 0 {
+		return nil, 0, driver.Point{}, driver.Point{}
 	}
 	loc := objc.Send[apple.CGPoint](info, sel("draggingLocation"))
 	up := s.native.Send(selSuperview)
 	if up == 0 {
-		return nil, driver.Point{}, driver.Point{}
+		return nil, 0, driver.Point{}, driver.Point{}
 	}
 	p := objc.Send[apple.CGPoint](up, selConvertPoint, loc, objc.ID(0))
 	rawHit = true
@@ -125,21 +125,21 @@ func (s *surface) valueDropTarget(info objc.ID, valueType string) (*view, driver
 		if v == nil || v.native != n || s.views == nil || int(v.id) >= len(s.views) || s.views[v.id] != v {
 			continue
 		}
-		if driver.MatchesValueDropType(v.viewProps(), valueType) {
+		if act, ok := driver.MatchesValueDrop(v.viewProps(), valueType, offered); ok {
 			if v.disabled {
-				return nil, driver.Point{}, driver.Point{}
+				return nil, 0, driver.Point{}, driver.Point{}
 			}
 			if modal != 0 && !objc.Send[bool](v.native, sel("isDescendantOf:"), modal) {
-				return nil, driver.Point{}, driver.Point{}
+				return nil, 0, driver.Point{}, driver.Point{}
 			}
 			localPt := v.windowPoint(loc)
-			return v, driver.Point{X: driver.Points(localPt.X), Y: driver.Points(localPt.Y)}, v.page(loc)
+			return v, act, driver.Point{X: driver.Points(localPt.X), Y: driver.Points(localPt.Y)}, v.page(loc)
 		}
 		if v.kind == driver.KindModal {
-			return nil, driver.Point{}, driver.Point{}
+			return nil, 0, driver.Point{}, driver.Point{}
 		}
 	}
-	return nil, driver.Point{}, driver.Point{}
+	return nil, 0, driver.Point{}, driver.Point{}
 }
 
 // dispatchValueDrag sends a non-mask value-drag event about v directly to the
@@ -154,38 +154,87 @@ func (v *view) dispatchValueDrag(e driver.Event) {
 
 // setValueDragTarget updates the hovered value-drop destination, reporting
 // leave, enter or move events.
-func (s *surface) setValueDragTarget(v *view, valueType string, local, page driver.Point) {
+func (s *surface) setValueDragTarget(v *view, sessionID uint64, valueType string, data []byte, offered driver.DragActions, op int, local, page driver.Point) {
 	if s.valueDragTarget == v {
 		if v != nil {
+			s.valueDragSessionID = sessionID
+			s.valueDragActions = offered
+			s.valueDragOp = op
 			s.valueDragLocal = local
 			s.valueDragPage = page
-			v.dispatchValueDrag(driver.Event{Kind: driver.EventValueDragMove, Text: valueType, Point: local, Page: page})
+			var payloadData []byte
+			if len(data) > 0 {
+				payloadData = append([]byte(nil), data...)
+			}
+			v.dispatchValueDrag(driver.Event{
+				Kind:  driver.EventValueDragMove,
+				Text:  valueType,
+				Data:  &driver.ValueDragPayload{SessionID: sessionID, Data: payloadData, Actions: offered, Operation: op},
+				Point: local,
+				Page:  page,
+			})
 		}
 		return
 	}
 	if old := s.valueDragTarget; old != nil {
-		old.dispatchValueDrag(driver.Event{Kind: driver.EventValueDragLeave, Text: s.activeDragValueType(), Point: s.valueDragLocal, Page: s.valueDragPage})
+		old.dispatchValueDrag(driver.Event{
+			Kind:  driver.EventValueDragLeave,
+			Text:  s.activeDragValueType(),
+			Data:  &driver.ValueDragPayload{SessionID: s.valueDragSessionID, Actions: s.valueDragActions, Operation: s.valueDragOp},
+			Point: s.valueDragLocal,
+			Page:  s.valueDragPage,
+		})
 	}
 	s.valueDragTarget = v
 	if v == nil {
+		s.valueDragSessionID = 0
+		s.valueDragActions = 0
+		s.valueDragOp = driver.DragOperationNone
 		s.valueDragLocal = driver.Point{}
 		s.valueDragPage = driver.Point{}
 		return
 	}
+	s.valueDragSessionID = sessionID
+	s.valueDragActions = offered
+	s.valueDragOp = op
 	s.valueDragLocal = local
 	s.valueDragPage = page
-	v.dispatchValueDrag(driver.Event{Kind: driver.EventValueDragEnter, Text: valueType, Point: local, Page: page})
+	var payloadData []byte
+	if len(data) > 0 {
+		payloadData = append([]byte(nil), data...)
+	}
+	v.dispatchValueDrag(driver.Event{
+		Kind:  driver.EventValueDragEnter,
+		Text:  valueType,
+		Data:  &driver.ValueDragPayload{SessionID: sessionID, Data: payloadData, Actions: offered, Operation: op},
+		Point: local,
+		Page:  page,
+	})
 }
 
-func valueDropOperation(mask uint) uint {
-	switch {
-	case mask&nsDragOperationMove != 0:
-		return nsDragOperationMove
-	case mask&nsDragOperationCopy != 0:
-		return nsDragOperationCopy
-	default:
-		return 0
+// resolveMacValueDrag resolves an incoming NSDraggingInfo via synchronous
+// in-process draggingSource lookup first, falling back to the dragging
+// pasteboard for cross-process drags.
+func resolveMacValueDrag(info objc.ID) (sessionID uint64, val driver.DragValue, offered driver.DragActions, inProcess bool, ok bool) {
+	if info == 0 {
+		return 0, driver.DragValue{}, 0, false, false
 	}
+	if objc.Send[bool](info, sel("respondsToSelector:"), sel("draggingSource")) {
+		if src := info.Send(sel("draggingSource")); src != 0 {
+			if sess := activeMacDragBySource[src]; sess != nil {
+				if sess.cancelledByApp || sess.ended {
+					return 0, driver.DragValue{}, 0, false, false
+				}
+				return sess.sessionID, driver.DragValue{Type: sess.typ, Data: sess.data}, sess.actions, true, true
+			}
+		}
+	}
+	v, matched := droppedValue(info)
+	if !matched {
+		return 0, driver.DragValue{}, 0, false, false
+	}
+	mask := objc.Send[uint](info, sel("draggingSourceOperationMask"))
+	return 0, v, driverDragActionsFromNS(mask), false, true
 }
 
 // dropTarget returns the view a drag at info's location would drop on.
@@ -245,7 +294,7 @@ func dragAllowsCopy(info objc.ID) bool {
 	return info != 0 && objc.Send[uint](info, sel("draggingSourceOperationMask"))&dragCopy != 0
 }
 
-// draggingEntered reads whether the drag carries files or a DragValue once, so
+// draggingEntered reads whether the drag carries files or a value drag once, so
 // moves only hit test.
 func draggingEntered(self objc.ID, cmd objc.SEL, info objc.ID) uint {
 	sv := views[self]
@@ -253,13 +302,19 @@ func draggingEntered(self objc.ID, cmd objc.SEL, info objc.ID) uint {
 		return 0
 	}
 	s := sv.surface
-	s.setValueDragTarget(nil, "", driver.Point{}, driver.Point{})
+	s.setValueDragTarget(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
 	s.dragFiles = len(droppedFiles(info)) > 0
 	s.dragValue = nil
+	s.dragSessionID = 0
+	s.dragValueActions = 0
+	s.dragInProcess = false
 	if !s.dragFiles {
 		s.enter(nil)
-		if val, ok := droppedValue(info); ok {
+		if sid, val, offered, inProc, ok := resolveMacValueDrag(info); ok {
 			s.dragValue = &val
+			s.dragSessionID = sid
+			s.dragValueActions = offered
+			s.dragInProcess = inProc
 		}
 	}
 	return draggingUpdated(self, cmd, info)
@@ -285,20 +340,30 @@ func draggingUpdated(self objc.ID, _ objc.SEL, info objc.ID) uint {
 		return dragCopy
 	}
 	if s.dragValue != nil {
-		op := valueDropOperation(objc.Send[uint](info, sel("draggingSourceOperationMask")))
-		if op == 0 {
-			s.setValueDragTarget(nil, "", driver.Point{}, driver.Point{})
+		if s.dragSessionID != 0 {
+			if sess := activeMacDragByID[s.dragSessionID]; sess == nil || sess.cancelledByApp || sess.ended {
+				s.setValueDragTarget(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
+				return 0
+			}
+		}
+		offered := s.dragValueActions
+		if !s.dragInProcess {
+			offered = driverDragActionsFromNS(objc.Send[uint](info, sel("draggingSourceOperationMask")))
+		}
+		v, act, local, page := s.valueDropTarget(info, s.dragValue.Type, offered)
+		if v == nil || act == 0 {
+			s.setValueDragTarget(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
 			return 0
 		}
-		v, local, page := s.valueDropTarget(info, s.dragValue.Type)
-		s.setValueDragTarget(v, s.dragValue.Type, local, page)
-		if v == nil {
-			return 0
+		var enterData []byte
+		if s.dragInProcess {
+			enterData = s.dragValue.Data
 		}
-		return op
+		s.setValueDragTarget(v, s.dragSessionID, s.dragValue.Type, enterData, offered, driver.DragActionOperation(act), local, page)
+		return nsDragActionsMask(act)
 	}
 	s.enter(nil)
-	s.setValueDragTarget(nil, "", driver.Point{}, driver.Point{})
+	s.setValueDragTarget(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
 	return 0
 }
 
@@ -311,8 +376,11 @@ func draggingExited(self objc.ID, _ objc.SEL, _ objc.ID) {
 	defer s.measuring(false)()
 	s.dragFiles = false
 	s.enter(nil)
-	s.setValueDragTarget(nil, "", driver.Point{}, driver.Point{})
+	s.setValueDragTarget(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
 	s.dragValue = nil
+	s.dragSessionID = 0
+	s.dragValueActions = 0
+	s.dragInProcess = false
 }
 
 func prepareForDrag(self objc.ID, _ objc.SEL, info objc.ID) bool {
@@ -326,12 +394,17 @@ func prepareForDrag(self objc.ID, _ objc.SEL, info objc.ID) bool {
 		return dragAllowsCopy(info) && s.dropTarget(info) != nil
 	}
 	if s.dragValue != nil {
-		op := valueDropOperation(objc.Send[uint](info, sel("draggingSourceOperationMask")))
-		if op == 0 {
-			return false
+		if s.dragSessionID != 0 {
+			if sess := activeMacDragByID[s.dragSessionID]; sess == nil || sess.cancelledByApp || sess.ended {
+				return false
+			}
 		}
-		v, _, _ := s.valueDropTarget(info, s.dragValue.Type)
-		return v != nil
+		offered := s.dragValueActions
+		if !s.dragInProcess {
+			offered = driverDragActionsFromNS(objc.Send[uint](info, sel("draggingSourceOperationMask")))
+		}
+		v, act, _, _ := s.valueDropTarget(info, s.dragValue.Type, offered)
+		return v != nil && act != 0
 	}
 	return false
 }
@@ -361,32 +434,56 @@ func performDrag(self objc.ID, _ objc.SEL, info objc.ID) bool {
 		return true
 	}
 	if s.dragValue != nil {
-		op := valueDropOperation(objc.Send[uint](info, sel("draggingSourceOperationMask")))
-		val, ok := droppedValue(info)
+		clearDrag := func() {
+			s.setValueDragTarget(nil, 0, "", nil, 0, driver.DragOperationNone, driver.Point{}, driver.Point{})
+			s.dragValue = nil
+			s.dragSessionID = 0
+			s.dragValueActions = 0
+			s.dragInProcess = false
+		}
+		sid, val, offered, inProc, ok := resolveMacValueDrag(info)
 		if !ok {
 			val = *s.dragValue
+			sid = s.dragSessionID
+			offered = s.dragValueActions
+			inProc = s.dragInProcess
 			ok = val.Type != ""
 		}
-		if op == 0 || !ok {
-			s.setValueDragTarget(nil, "", driver.Point{}, driver.Point{})
-			s.dragValue = nil
+		if sid != 0 {
+			if sess := activeMacDragByID[sid]; sess == nil || sess.cancelledByApp || sess.ended {
+				clearDrag()
+				return false
+			}
+		}
+		if !ok || offered == 0 {
+			clearDrag()
 			return false
 		}
-		v, local, page := s.valueDropTarget(info, val.Type)
-		if v == nil {
-			s.setValueDragTarget(nil, "", driver.Point{}, driver.Point{})
-			s.dragValue = nil
+		v, act, local, page := s.valueDropTarget(info, val.Type, offered)
+		if v == nil || act == 0 {
+			clearDrag()
 			return false
 		}
+		op := driver.DragActionOperation(act)
 		if s.valueDragTarget != v {
-			s.setValueDragTarget(v, val.Type, local, page)
+			var enterData []byte
+			if inProc {
+				enterData = val.Data
+			}
+			s.setValueDragTarget(v, sid, val.Type, enterData, offered, op, local, page)
 		} else {
 			s.valueDragLocal = local
 			s.valueDragPage = page
+			s.valueDragOp = op
 		}
-		v.dispatchValueDrag(driver.Event{Kind: driver.EventValueDrop, Text: val.Type, Data: val.Data, Point: local, Page: page})
-		s.setValueDragTarget(nil, "", driver.Point{}, driver.Point{})
-		s.dragValue = nil
+		v.dispatchValueDrag(driver.Event{
+			Kind:  driver.EventValueDrop,
+			Text:  val.Type,
+			Data:  &driver.ValueDragPayload{SessionID: sid, Data: append([]byte(nil), val.Data...), Actions: offered, Operation: op},
+			Point: local,
+			Page:  page,
+		})
+		clearDrag()
 		return true
 	}
 	return false

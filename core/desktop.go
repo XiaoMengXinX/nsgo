@@ -1,8 +1,10 @@
 package core
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"image"
 	"path/filepath"
 	"slices"
 	"time"
@@ -15,6 +17,10 @@ var (
 	ErrFullScreenNotAllowed = errors.New("full screen: not allowed")
 	// ErrFullScreenUnsupported reports that full screen is unavailable on this platform or browser. It wraps errors.ErrUnsupported. It is the core's part of desktop.ErrFullScreenUnsupported.
 	ErrFullScreenUnsupported = fmt.Errorf("full screen: %w", errors.ErrUnsupported)
+	// ErrDragUnsupported reports that explicit desktop drag sessions are unavailable on this platform or surface. It wraps errors.ErrUnsupported. It is the core's part of desktop.ErrDragUnsupported.
+	ErrDragUnsupported = fmt.Errorf("drag session: %w", errors.ErrUnsupported)
+	// ErrDragInvalid reports invalid DragOptions passed to desktop.StartDrag (such as an empty Type). It is the core's part of desktop.ErrDragInvalid.
+	ErrDragInvalid = errors.New("drag session: invalid options")
 )
 
 type screenErrorHandler struct {
@@ -387,6 +393,174 @@ func (rt *runtime) pointerEvent(ev PointerEvent) {
 		if !w.stopped && !w.owner.Disposed() {
 			rt.tree.within(w.owner, func() { w.fn(ev) })
 		}
+	}
+}
+
+// DragSession owns an in-progress desktop value drag started with
+// desktop.StartDrag. Its lifecycle is independent of any view: OnEnd fires
+// exactly once even if the view or window that started the drag is removed
+// during drop. It is the core's part of desktop.DragSession.
+type DragSession struct {
+	rt         *runtime
+	tree       *Tree
+	owner      *Scope
+	id         DragSessionID
+	typ        string
+	data       []byte
+	value      any
+	actions    DragActions
+	onEnd      func(DragResult)
+	cancelling bool
+	ended      bool
+}
+
+// ID returns the session's unique in-process identifier.
+func (s *DragSession) ID() DragSessionID {
+	if s == nil {
+		return 0
+	}
+	return s.id
+}
+
+// Cancel cancels the drag session if it is still active. Calling Cancel on a
+// nil or already-ended session is a no-op.
+func (s *DragSession) Cancel() {
+	if s == nil {
+		return
+	}
+	s.rt.check()
+	if s.ended || s.cancelling {
+		return
+	}
+	s.cancelling = true
+	t := s.tree
+	if t == nil || t.closed {
+		t = s.rt.tree
+	}
+	if t != nil && !t.closed {
+		t.commands = append(t.commands, driver.MountItem{
+			Kind:    driver.ItemCancelDrag,
+			Payload: &driver.DragSessionConfig{SessionID: uint64(s.id)},
+		})
+		t.changed = true
+	}
+}
+
+// CanStartDrag is the core's part of desktop.CanStartDrag, which apps use:
+// whether StartDrag can start an explicit native desktop value drag on cx's
+// surface, read tracked.
+func (cx *Scope) CanStartDrag() bool {
+	t := cx.tree()
+	if t == nil || t.closed || (t.rt.windows != nil && t.id == 0) {
+		return false
+	}
+	return cx.Env().CanStartDrag()
+}
+
+// StartDrag is the core's part of desktop.StartDrag, which apps use: begins an
+// explicit native desktop value drag session on cx's window surface and returns
+// the DragSession owning its completion lifecycle.
+func (cx *Scope) StartDrag(opts DragOptions) (*DragSession, error) {
+	rt := cx.rt
+	rt.check()
+	if opts.Type == "" {
+		return nil, ErrDragInvalid
+	}
+	t := cx.tree()
+	if t == nil || t.closed || (t.rt.windows != nil && t.id == 0) || !Untracked(cx, cx.Env().CanStartDrag) {
+		return nil, ErrDragUnsupported
+	}
+	owner := cx.current()
+	img := cloneImageSource(opts.Image)
+	if len(img.Data) > 0 {
+		img.Data = bytes.Clone(img.Data)
+	}
+	if img.Pixels != nil {
+		b := img.Pixels.Bounds()
+		if !b.Empty() {
+			cp := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+			for y := range b.Dy() {
+				srcOff := img.Pixels.PixOffset(b.Min.X, b.Min.Y+y)
+				dstOff := cp.PixOffset(0, y)
+				copy(cp.Pix[dstOff:dstOff+b.Dx()*4], img.Pixels.Pix[srcOff:srcOff+b.Dx()*4])
+			}
+			img.Pixels = cp
+		} else {
+			img.Pixels = nil
+		}
+	}
+	if rt.restricted && owner != nil {
+		img = t.pickScale(img)
+		t.refuseImageOwner(owner, &img)
+	}
+
+	rt.nextDragSession++
+	id := DragSessionID(rt.nextDragSession)
+	actions := driver.EffectiveDragActions(driver.DragActions(opts.Actions))
+	data := bytes.Clone(opts.Data)
+
+	sess := &DragSession{
+		rt:      rt,
+		tree:    t,
+		owner:   owner,
+		id:      id,
+		typ:     opts.Type,
+		data:    data,
+		value:   opts.Value,
+		actions: DragActions(actions),
+		onEnd:   opts.OnEnd,
+	}
+	if rt.dragSessions == nil {
+		rt.dragSessions = make(map[DragSessionID]*DragSession)
+	}
+	rt.dragSessions[id] = sess
+
+	t.commands = append(t.commands, driver.MountItem{
+		Kind: driver.ItemStartDrag,
+		Payload: &driver.DragSessionConfig{
+			SessionID: uint64(id),
+			Type:      opts.Type,
+			Data:      data,
+			Actions:   actions,
+			Image:     img,
+			Hotspot:   opts.Hotspot,
+		},
+	})
+	t.changed = true
+	return sess, nil
+}
+
+func (rt *runtime) dragSessionEnd(end driver.DragSessionEnd) {
+	id := DragSessionID(end.SessionID)
+	sess := rt.dragSessions[id]
+	if sess == nil || sess.ended {
+		return
+	}
+	sess.ended = true
+	delete(rt.dragSessions, id)
+	if sess.tree != nil && !sess.tree.closed {
+		// The native drag took the primary button release; clear held-button
+		// state silently without synthesizing OnMouseUp on any view.
+		sess.tree.holdMouseButton(driver.MouseButtonLeft, false)
+	}
+	if sess.onEnd == nil {
+		return
+	}
+	onEnd := sess.onEnd
+	sess.onEnd = nil
+	res := DragResult{
+		Operation: DragOperation(end.Operation),
+		Reason:    DragEndReason(end.Reason),
+	}
+	o := sess.owner
+	for o != nil && o.Disposed() {
+		o = o.parent
+	}
+	if o == nil || o.Disposed() {
+		o = rt.root
+	}
+	if o != nil && !o.Disposed() {
+		rt.run(o, func() { onEnd(res) })
 	}
 }
 

@@ -170,6 +170,7 @@ const (
 	payloadClipboardItems
 	payloadStrings
 	payloadUint32Optional
+	payloadDragSessionConfig
 )
 
 // itemSpec defines the protocol domain and payload contract of one ItemKind.
@@ -241,6 +242,8 @@ var itemSpecs = [256]itemSpec{
 	ItemPointerLock:        {DomainInput, payloadNone},
 	ItemIdleTime:           {DomainInput, payloadNone},
 	ItemWatchPointer:       {DomainInput, payloadNone},
+	ItemStartDrag:          {DomainInput, payloadDragSessionConfig},
+	ItemCancelDrag:         {DomainInput, payloadDragSessionConfig},
 
 	// Surface domain: windows, surfaces, trays, menus, modals, screens, navigation, chrome, lifecycle.
 	ItemOpenSurface:             {DomainSurface, payloadSurfaceConfig},
@@ -655,6 +658,10 @@ func validatePayload(m *MountItem, pk payloadKind) error {
 	case payloadQuickLookRequest:
 		if v, ok := p.(*QuickLookRequest); !ok || v == nil {
 			return payloadMismatch(m.Kind, "*driver.QuickLookRequest", p)
+		}
+	case payloadDragSessionConfig:
+		if v, ok := p.(*DragSessionConfig); !ok || v == nil {
+			return payloadMismatch(m.Kind, "*driver.DragSessionConfig", p)
 		}
 	case payloadSystemGestureOptions:
 		if v, ok := p.(*SystemGestureOptions); !ok || v == nil {

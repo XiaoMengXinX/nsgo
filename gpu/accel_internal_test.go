@@ -90,6 +90,11 @@ func TestAccelCapabilitiesAndLimits(t *testing.T) {
 	}); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("CreateBindGroupLayout(BindingAccelerationStructure) without RayQuery = %v, want ErrUnsupported", err)
 	}
+	if _, err := noRT.CreateBindGroupLayout(nil, []BindGroupLayoutEntry{
+		{Binding: 0, Visibility: StageVertex | StageFragment, Type: BindingAccelerationStructure},
+	}); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("CreateBindGroupLayout(BindingAccelerationStructure, render stages) without RayQuery = %v, want ErrUnsupported", err)
+	}
 	enc := noRT.BeginEncoder()
 	if err := enc.BuildBLAS(nil); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("BuildBLAS without RayQuery = %v, want ErrUnsupported", err)
@@ -256,6 +261,11 @@ func TestAccelValidationErrors(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("CreateBindGroupLayout(BindingAccelerationStructure): %v", err)
+	}
+	if _, err := dev.CreateBindGroupLayout(nil, []BindGroupLayoutEntry{
+		{Binding: 0, Visibility: StageVertex | StageFragment, Type: BindingAccelerationStructure},
+	}); err != nil {
+		t.Fatalf("CreateBindGroupLayout(BindingAccelerationStructure, render stages): %v", err)
 	}
 	if _, err := dev.CreateBindGroup(nil, bgl, []BindGroupEntry{{Binding: 0}}); !errors.Is(err, ErrInvalidDescriptor) {
 		t.Errorf("CreateBindGroup with nil TLAS = %v, want ErrInvalidDescriptor", err)

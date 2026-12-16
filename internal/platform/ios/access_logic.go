@@ -84,3 +84,13 @@ func editorValue(own string, p *driver.ViewProps) string {
 	}
 	return strings.Join(append(parts, spokenStates(p)...), ", ")
 }
+
+// activeDescendantAnnouncement returns the VoiceOver announcement text when
+// activeID changes to a new mounted option whose label was not already spoken
+// by an explicit ItemAnnounce in the same batch.
+func activeDescendantAnnouncement(activeID, prevActiveID driver.NodeID, targetLabel string, batchAnnounced map[string]bool) string {
+	if activeID == 0 || activeID == prevActiveID || targetLabel == "" || batchAnnounced[targetLabel] {
+		return ""
+	}
+	return targetLabel
+}

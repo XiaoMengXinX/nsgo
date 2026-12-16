@@ -714,9 +714,11 @@ func hardwareAPIMatches(api gpu.GraphicsAPI) bool {
 	case "darwin", "ios":
 		return api == gpu.APIMetal
 	case "windows":
-		return api == gpu.APIOpenGL || api == gpu.APIDirect3D11
+		return api == gpu.APIVulkan || api == gpu.APIOpenGL || api == gpu.APIDirect3D11
 	case "linux":
-		return api == gpu.APIOpenGL || api == gpu.APIOpenGLES
+		return api == gpu.APIVulkan || api == gpu.APIOpenGL || api == gpu.APIOpenGLES
+	case "android":
+		return api == gpu.APIVulkan
 	}
 	return false
 }

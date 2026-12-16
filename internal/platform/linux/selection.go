@@ -36,7 +36,7 @@ func (w *window) areaAt(p driver.Point) (area *view, onLink bool) {
 			}
 			return textselect.Passes
 		case v.events.Has(driver.EventPress) || v.events.Has(driver.EventLongPress) ||
-			v.events.Has(driver.EventPressDown) || v.events.Has(driver.EventPan) || v.dragsFiles() || v.dragsValue():
+			v.events.Has(driver.EventPressDown) || v.events.Has(driver.EventPan) || v.dragsFiles():
 			return textselect.Keeps
 		case v.props.SelectionArea:
 			return textselect.Area
@@ -52,7 +52,7 @@ func (w *window) areaAt(p driver.Point) (area *view, onLink bool) {
 // no gesture of its own that keeps a press from selecting.
 func (v *view) linkText() bool {
 	return v.kind == driver.KindText && textselect.LinkText(v.spans) &&
-		!v.events.Has(driver.EventPan) && !v.dragsFiles() && !v.dragsValue()
+		!v.events.Has(driver.EventPan) && !v.dragsFiles()
 }
 
 // linkAt reports whether p, in surface points, lands on a link span of v.
@@ -73,13 +73,13 @@ func (v *view) linkAt(p driver.Point) bool {
 // ancestor between.
 func (v *view) selects() bool {
 	if v.kind != driver.KindText || v.props.Selectable == driver.SelectableOff ||
-		v.events.Has(driver.EventPan) || v.dragsFiles() || v.dragsValue() {
+		v.events.Has(driver.EventPan) || v.dragsFiles() {
 		return false
 	}
 	for n := v.parent; n != nil; n = n.parent {
 		if n.kind == driver.KindInput || n.kind == driver.KindWeb || n.native != nil ||
 			n.events.Has(driver.EventPress) || n.events.Has(driver.EventLongPress) ||
-			n.events.Has(driver.EventPressDown) || n.events.Has(driver.EventPan) || n.dragsFiles() || n.dragsValue() {
+			n.events.Has(driver.EventPressDown) || n.events.Has(driver.EventPan) || n.dragsFiles() {
 			return false
 		}
 		if n.props.SelectionArea {

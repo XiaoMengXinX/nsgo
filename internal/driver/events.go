@@ -371,22 +371,24 @@ const (
 	// EventMask bit.
 	EventScreenSearch
 	// EventValueDragEnter, EventValueDragMove and EventValueDragLeave follow a
-	// desktop DragValue moving over view ID: Text is the payload's Type, Point
-	// is in the view's local coordinates and Page is in its root view's. They
-	// have no EventMask bits; ViewProps.AcceptsValueDrop enables value drops.
+	// desktop value drag moving over view ID: Text is the payload's Type, Data
+	// is a *ValueDragPayload (carrying SessionID, offered Actions, negotiated
+	// Operation, and in-process Data bytes), Point is in the view's local
+	// coordinates and Page is in its root view's. They have no EventMask bits;
+	// ViewProps.AcceptsValueDrop enables value drops.
 	EventValueDragEnter
 	EventValueDragMove
 	EventValueDragLeave
-	// EventValueDrop delivers a desktop DragValue dropped on view ID: Text is
-	// the payload's Type, Data is the copied []byte payload, Point is in the
-	// view's local coordinates and Page is in its root view's. It has no
-	// EventMask bit.
+	// EventValueDrop delivers a desktop value drag dropped on view ID: Text is
+	// the payload's Type, Data is a *ValueDragPayload (with Data bytes), Point
+	// is in the view's local coordinates and Page is in its root view's. It has
+	// no EventMask bit.
 	EventValueDrop
-	// EventDragValueEnd reports that a desktop value drag started from view ID
-	// (ViewProps.DragValue) ended: Index is the DragOperation the destination
-	// took, or DragOperationNone when cancelled or dropped where nothing
-	// accepted it. It has no EventMask bit.
-	EventDragValueEnd
+	// EventDragSessionEnd reports that an explicit desktop drag session started
+	// by ItemStartDrag ended: Data is a *DragSessionEnd carrying SessionID, the
+	// negotiated Operation and Reason. It names no view and has no EventMask
+	// bit.
+	EventDragSessionEnd
 	// EventBackProgress reports a predictive back gesture's progress move on
 	// Android 14 and later: Phase is GestureChanged, Index is BackEdgeLeft
 	// or BackEdgeRight, and Value is the normalized progress in [0, 1]. It

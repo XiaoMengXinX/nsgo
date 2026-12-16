@@ -26,12 +26,17 @@ public final class InputFieldCheck {
         final List<String> events = new ArrayList<>();
         final InputField field;
         final InputConnection ic;
+        boolean trackSelection;
+        boolean trackKeys;
 
         Fixture(boolean notifyWatcherOnClear) {
             field = new InputField(new Context(), new InputField.Listener() {
                 @Override public boolean has(int kind) {
                     return kind == Protocol.EVENT_COMPOSITION_CHANGE
                             || kind == Protocol.EVENT_CHANGE_TEXT
+                            || kind == Protocol.EVENT_SELECTION_CHANGE
+                            || kind == Protocol.EVENT_KEY_PRESS
+                            || kind == Protocol.EVENT_PASTE
                             || kind == Protocol.EVENT_FOCUS
                             || kind == Protocol.EVENT_BLUR;
                 }
@@ -41,6 +46,10 @@ public final class InputFieldCheck {
                         events.add("change:" + text);
                     } else if (kind == Protocol.EVENT_COMPOSITION_CHANGE) {
                         events.add(finished ? "comp:end" : "comp:" + text);
+                    } else if (kind == Protocol.EVENT_SELECTION_CHANGE && trackSelection) {
+                        events.add("sel:" + index + ".." + count);
+                    } else if (kind == Protocol.EVENT_KEY_PRESS && trackKeys) {
+                        events.add("key:" + text);
                     }
                 }
 
@@ -394,6 +403,199 @@ public final class InputFieldCheck {
             if (!f.events.equals(eventsBefore)) {
                 throw new AssertionError("watcher after unfocused setValue emitted spurious change: " + f.events);
             }
+        }
+
+        checkInsertText();
+    }
+
+    /**
+     * Exercises InputField.insertText (ItemInsertText) on the real Java class:
+     * selection replacement with Editable.replace keeping undo filters intact,
+     * collapsed caret emoji insertion and surrogate alignment, single-line vs
+     * multiline newlines, MaxLength, Readonly/Disabled, empty insert, active
+     * IME composition, controlled rewrite resync, and unfocused edits.
+     */
+    private static void checkInsertText() throws Exception {
+        // 12. Selection replacement uses Editable.replace with existing editable
+        // filters (such as Editor.UndoInputFilter) intact, records one undoable
+        // step, emits EVENT_CHANGE_TEXT then EVENT_SELECTION_CHANGE with no
+        // EVENT_KEY_PRESS or paste, and places the caret after the insertion.
+        {
+            Fixture f = new Fixture(false);
+            f.trackSelection = true;
+            f.trackKeys = true;
+            f.field.notifyWatcherOnReplace = true;
+            f.configure(false, 0, false, false);
+            f.field.setValue("Hello world", 0);
+            f.field.select(6, 11);
+            f.events.clear();
+
+            final List<String> undoLog = new ArrayList<>();
+            InputFilter undoRecorder = (source, start, end, dest, dstart, dend) -> {
+                undoLog.add(dest.subSequence(dstart, dend).toString() + "->" + source.subSequence(start, end).toString());
+                return null;
+            };
+            f.field.getText().setFilters(new InputFilter[] {undoRecorder});
+            int replaceBefore = f.field.replaceCalls;
+            int setTextBefore = f.field.setTextCalls;
+
+            f.field.insertText("Ada");
+
+            expectText("insertText-replace", f.field, "Hello Ada");
+            if (f.field.getSelectionStart() != 9 || f.field.getSelectionEnd() != 9) {
+                throw new AssertionError("insertText caret = (" + f.field.getSelectionStart()
+                        + ", " + f.field.getSelectionEnd() + "), want (9, 9)");
+            }
+            if (f.field.replaceCalls != replaceBefore + 1 || f.field.setTextCalls != setTextBefore) {
+                throw new AssertionError("insertText must use Editable.replace once without setText: replace="
+                        + (f.field.replaceCalls - replaceBefore) + " setText=" + (f.field.setTextCalls - setTextBefore));
+            }
+            if (f.field.lastReplaceBatchDepth <= 0 || f.field.batchEditDepth != 0) {
+                throw new AssertionError("insertText batch edit depth invalid: last="
+                        + f.field.lastReplaceBatchDepth + " current=" + f.field.batchEditDepth);
+            }
+            expect("insertText-undo-filter", undoLog, "world->Ada");
+            expect("insertText-events", f.events, "change:Hello Ada", "sel:9..9");
+
+            // Controlled rewrite: app rewrites to uppercase via setValue using updated count.
+            f.field.setValue("HELLO ADA", f.field.count);
+            expectText("insertText-controlled-rewrite", f.field, "HELLO ADA");
+        }
+
+        // 13. Collapsed caret insertion with emoji and mid-surrogate alignment.
+        {
+            Fixture f = new Fixture(false);
+            f.trackSelection = true;
+            f.trackKeys = true;
+            f.field.notifyWatcherOnReplace = true;
+            f.configure(false, 0, false, false);
+            f.field.setValue("Hi 👋 world", 0);
+            // Offset 4 lands in the middle of 👋 (UTF-16 units 3..5); alignUTF16 advances to 5.
+            f.field.select(4, 4);
+            f.events.clear();
+
+            f.field.insertText(" 🎉");
+            expectText("insertText-emoji", f.field, "Hi 👋 🎉 world");
+            if (f.field.getSelectionStart() != 8 || f.field.getSelectionEnd() != 8) {
+                throw new AssertionError("emoji caret = (" + f.field.getSelectionStart()
+                        + ", " + f.field.getSelectionEnd() + "), want (8, 8)");
+            }
+            expect("insertText-emoji-events", f.events, "change:Hi 👋 🎉 world", "sel:8..8");
+        }
+
+        // 14. Single-line flattens CR/LF/CRLF to single spaces; multiline preserves newlines.
+        {
+            Fixture single = new Fixture(false);
+            single.configure(false, 0, false, false);
+            single.field.setValue("ab", 0);
+            single.field.select(1, 1);
+            single.field.insertText("1\n2\r\n3\r4");
+            expectText("insertText-single-line", single.field, "a1 2 3 4b");
+
+            Fixture multi = new Fixture(false);
+            multi.configure(true, 0, false, false);
+            multi.field.setValue("ab", 0);
+            multi.field.select(1, 1);
+            multi.field.insertText("1\n2");
+            expectText("insertText-multiline", multi.field, "a1\n2b");
+        }
+
+        // 15. MaxLength clips on UTF-16 scalar boundaries without splitting surrogate pairs.
+        {
+            Fixture f = new Fixture(false);
+            f.configure(false, 5, false, false);
+            f.field.setValue("ab", 0);
+            f.field.select(2, 2);
+            f.events.clear();
+            // Room is 3 UTF-16 units: "12" (2) fits, "😀" (2) does not -> "ab12".
+            f.field.insertText("12😀");
+            expectText("insertText-maxlength-surrogate", f.field, "ab12");
+            if (f.field.getSelectionStart() != 4 || f.field.getSelectionEnd() != 4) {
+                throw new AssertionError("maxlength caret = " + f.field.getSelectionStart() + ", want 4");
+            }
+            // Room is 1 UTF-16 unit: "😀" (2) does not fit -> no-op.
+            f.events.clear();
+            f.field.insertText("😀");
+            expectText("insertText-maxlength-full-noop", f.field, "ab12");
+            expect("insertText-maxlength-noop-events", f.events);
+        }
+
+        // 16. Readonly and Disabled inputs ignore insertText without events or replace calls.
+        {
+            Fixture ro = new Fixture(false);
+            ro.configure(false, 0, true, false);
+            ro.field.setValue("locked", 0);
+            ro.field.select(0, 6);
+            ro.events.clear();
+            int before = ro.field.replaceCalls;
+            ro.field.insertText("nope");
+            expectText("insertText-readonly", ro.field, "locked");
+            expect("insertText-readonly-events", ro.events);
+            if (ro.field.replaceCalls != before) {
+                throw new AssertionError("readonly insertText called replace");
+            }
+
+            Fixture dis = new Fixture(false);
+            dis.configure(false, 0, false, true);
+            dis.field.setValue("disabled", 0);
+            dis.field.select(0, 8);
+            dis.events.clear();
+            int disBefore = dis.field.replaceCalls;
+            dis.field.insertText("nope");
+            expectText("insertText-disabled", dis.field, "disabled");
+            expect("insertText-disabled-events", dis.events);
+            if (dis.field.replaceCalls != disBefore) {
+                throw new AssertionError("disabled insertText called replace");
+            }
+        }
+
+        // 17. Empty insert is a no-op at a collapsed caret and deletes a selection.
+        {
+            Fixture f = new Fixture(false);
+            f.trackSelection = true;
+            f.trackKeys = true;
+            f.configure(false, 0, false, false);
+            f.field.setValue("Hello world", 0);
+            f.field.select(5, 5);
+            f.events.clear();
+            f.field.insertText("");
+            expectText("insertText-empty-collapsed", f.field, "Hello world");
+            expect("insertText-empty-collapsed-events", f.events);
+
+            f.field.select(5, 11);
+            f.field.insertText("");
+            expectText("insertText-empty-selection", f.field, "Hello");
+            if (f.field.getSelectionStart() != 5 || f.field.getSelectionEnd() != 5) {
+                throw new AssertionError("delete selection caret = " + f.field.getSelectionStart() + ", want 5");
+            }
+            expect("insertText-empty-selection-events", f.events, "change:Hello", "sel:5..5");
+        }
+
+        // 18. Active IME composition is ended before insertText replaces at the caret.
+        {
+            Fixture f = new Fixture(false);
+            f.configure(false, 0, false, false);
+            f.ic.setComposingText("ni", 1);
+            f.field.select(2, 2);
+            f.field.insertText("!");
+            expectText("insertText-after-composition", f.field, "ni!");
+            expect("insertText-after-composition-events", f.events, "focus", "comp:ni", "change:ni", "comp:end", "change:ni!");
+        }
+
+        // 19. Unfocused insertText updates text and selection and reports one change.
+        {
+            Fixture f = new Fixture(false);
+            f.trackSelection = true;
+            f.trackKeys = true;
+            f.configure(false, 0, false, false);
+            f.field.setValue("Hello world", 0);
+            f.field.select(6, 11);
+            f.field.clearFocus();
+            f.events.clear();
+
+            f.field.insertText("Ada");
+            expectText("insertText-unfocused", f.field, "Hello Ada");
+            expect("insertText-unfocused-events", f.events, "change:Hello Ada", "sel:9..9");
         }
     }
 }

@@ -47,6 +47,7 @@ func (rt *runtime) memoryPressure(t *Tree, level MemoryPressure) {
 
 func (rt *runtime) trimMemory(level MemoryPressure) {
 	rt.classCache.Clear()
+	rt.resolvedClasses.Clear()
 	rt.templates.Clear()
 	rt.styles.clear()
 	rt.layoutStyles.clear()

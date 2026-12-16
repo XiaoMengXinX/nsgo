@@ -137,15 +137,10 @@ func mouseDragged(self objc.ID, cmd objc.SEL, event objc.ID) {
 				p.longFired.Store(true)
 				p.pressed(driver.EventPressUp)
 			}
-			// A view offering files or an application value drags them out of the window instead: AppKit's session takes the mouse until it ends.
+			// A view offering files drags them out of the window instead: AppKit's session takes the mouse until it ends.
 			if t.view.dragsFiles() {
 				v.surface.pan = nil
 				t.view.dragFilesOut(event)
-				return
-			}
-			if t.view.dragsValue() {
-				v.surface.pan = nil
-				t.view.dragValueOut(event)
 				return
 			}
 		case -1:

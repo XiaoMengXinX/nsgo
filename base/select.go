@@ -281,6 +281,13 @@ func (s Select) Render(cx *core.Scope) core.Node {
 	}
 	trigger := core.View{Ref: anchor, Class: s.Class, Style: s.Style, StyleFunc: s.StyleFunc, Label: s.Label, LabelFunc: s.LabelFunc, LabelledBy: s.LabelledBy, TestID: s.TestID, Role: core.RoleCombobox, Invalid: s.Invalid,
 		Disabled: s.Disabled, Focusable: func() bool { return !disabled() }, Expanded: st.open, ShowsExpanded: true,
+		ActiveDescendantFunc: func() *core.Ref {
+			if searchable() {
+				return nil
+			}
+			return lb.activeDescendant()
+		},
+		Controls: []*core.Ref{lb.listboxRef},
 		AccessibilityValue: func() core.AccessibilityValue {
 			if v := current.Get(); v != nil {
 				return selectedTitles(s.Items(), []string{*v})

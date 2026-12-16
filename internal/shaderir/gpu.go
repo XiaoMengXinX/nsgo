@@ -189,11 +189,6 @@ func (p *Program) UsesRayQuery() bool {
 	return p.callsRayQuery(p.ComputeFunc.Block, p.VertexFunc.Block, p.FragmentFunc.Block) || p.callsRayQuery(nil)
 }
 
-// RenderCallsRayQuery reports whether p's vertex or fragment stage, or a function either calls, uses a ray query built-in, ray_query variable, or acceleration_structure binding.
-func (p *Program) RenderCallsRayQuery() bool {
-	return p.callsRayQuery(p.VertexFunc.Block, p.FragmentFunc.Block)
-}
-
 func typeUsesRayQuery(t Type) bool {
 	switch t.Main {
 	case RayQuery, AccelerationStructure:

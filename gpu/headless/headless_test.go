@@ -45,7 +45,7 @@ func TestLinksHardwareBackend(t *testing.T) {
 // hasBackend reports whether the package links a headless backend for this target.
 func hasBackend() bool {
 	switch runtime.GOOS {
-	case "darwin", "ios", "windows", "linux":
+	case "darwin", "ios", "windows", "linux", "android":
 		return true
 	}
 	return false

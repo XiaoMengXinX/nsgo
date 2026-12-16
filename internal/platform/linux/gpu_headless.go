@@ -15,6 +15,7 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/platform/glgpu"
 	"github.com/nsgo-dev/nsgo/internal/platform/imagedecode"
 	"github.com/nsgo-dev/nsgo/internal/platform/imageload"
+	"github.com/nsgo-dev/nsgo/internal/platform/vkgpu"
 )
 
 // headlessGPU is an OpenGL device of no view, which gpu.HardwareRenderer draws with: an EGL context of its own, without a window or GTK, current on a render goroutine locked to its thread. Frames run there in order, as a GPU view's do in its GtkGLArea, with a framebuffer of its own standing in for the area's.
@@ -43,6 +44,14 @@ func init() { driver.GPUHeadlessHost = headlessHost{} }
 type headlessHost struct{}
 
 func (headlessHost) NewGPUHeadless(cfg driver.GPUViewConfig, width, height int, emit func(*driver.GPUEvent)) (driver.GPUHeadless, error) {
+	// For compute-only 1x1 headless sessions without a depth buffer, prefer hardware
+	// Vulkan 1.2+ compute (and VK_KHR_ray_query / VK_KHR_acceleration_structure when
+	// present), falling back cleanly to EGL OpenGL 4.3+ / ES 3.1 (#4695).
+	if width == 1 && height == 1 && cfg.DepthFormat == driver.GPUFormatUndefined {
+		if vk, err := vkgpu.NewHeadless(cfg, width, height, emit); err == nil {
+			return vk, nil
+		}
+	}
 	h, err := newGPUHeadless(cfg, width, height, emit)
 	if err != nil {
 		return nil, err

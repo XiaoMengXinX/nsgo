@@ -38,7 +38,8 @@ var unsupportedItems = map[string]string{
 	"desktop only": `ItemDock ItemMenu ItemPopupMenu ItemLaunchAtLogin
 		ItemSetLaunchAtLogin ItemOpenSurface ItemQuit ItemTray ItemTrayMenu
 		ItemWindow ItemHotKeys ItemQuitResponse ItemDockMenu ItemRecentFile
-		ItemQuickLook ItemCursorPoint ItemIdleTime ItemPointerLock ItemWatchPointer`,
+		ItemQuickLook ItemCursorPoint ItemIdleTime ItemPointerLock ItemWatchPointer
+		ItemStartDrag ItemCancelDrag`,
 	"Apple only":         `ItemAppleCredentialState ItemSignInWithApple ItemAppClipOverlay`,
 	"Android wire only":  `ItemSaveFilePreflight ItemSavePhoto`,
 	"mini programs only": `ItemMiniProgramSignIn`,
@@ -62,7 +63,7 @@ var unsupportedEvents = map[string]string{
 	"pointers, gestures and drops": `EventMouseDown EventMouseEnter EventMouseLeave EventMouseMove EventMouseUp
 		EventPan EventPinch EventRotation EventWheel EventVirtualScroll EventPressOutside
 		EventContextMenu EventFileDragEnter EventFileDragLeave EventFileDrop EventDragFilesEnd
-		EventValueDragEnter EventValueDragMove EventValueDragLeave EventValueDrop EventDragValueEnd
+		EventValueDragEnter EventValueDragMove EventValueDragLeave EventValueDrop EventDragSessionEnd
 		EventPointerDelta EventPointerUnlocked`,
 	"keyboard, text and selection": `EventKeyPress EventCompositionChange
 		EventCaretMove EventAccessibilityAction EventTextCommand

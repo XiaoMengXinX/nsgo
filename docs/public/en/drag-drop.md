@@ -67,41 +67,55 @@ Test it with `app.DragFilesOut("id:recording", core.DragCopied)`.
 
 ## Values across windows
 
-On desktop platforms that support native cross-window drags (Linux over X11/Wayland and macOS), `Desktop.DragValue` and `Desktop.OnValueDrop` transfer an application-defined type and byte slice between views in different windows:
+On desktop platforms (Linux over X11/Wayland, macOS, and Windows over OLE), call `desktop.StartDrag` from your own pointer gesture once your drag threshold is crossed, and receive drops on views with `Desktop.OnValueDrop`:
 
 ```go
-// Source view in window 1
+// Source view in window 1: start a drag session from your own gesture
 core.View{
 	TestID: "tab-1",
-	Desktop: core.DesktopViewProps{
-		DragValue: func() core.DragValue {
-			return core.DragValue{Type: "myapp.tab", Data: []byte(tab.ID)}
-		},
-		DragValueMove: true,
-		OnDragValueEnd: func(op core.DragOperation) {
-			if op == core.DragCancelled {
-				tearOffWindow(tab)
-			}
-		},
+	OnMouseDown: func(e core.MouseButtonEvent) {
+		if e.Button == core.MouseButtonLeft {
+			startPress(tab, e.PagePosition)
+		}
+	},
+	OnMouseMove: func(e core.MouseEvent) {
+		if pastThreshold(e.PagePosition) {
+			_, err := desktop.StartDrag(cx, desktop.DragOptions{
+				Type:    "myapp.tab",
+				Data:    []byte(tab.ID),
+				Value:   tab,
+				Actions: desktop.DragActionMove,
+				Image:   tabPreviewImage(tab),
+				Hotspot: core.Point{X: 16, Y: 12},
+				OnEnd: func(res desktop.DragResult) {
+					if res.Reason == desktop.DragEndNoTarget {
+						tearOffWindow(tab)
+					}
+				},
+			})
+			handleErr(err)
+		}
 	},
 	Children: []core.Node{core.Text{Content: tab.Title}},
 }
 
-// Target view in window 2
+// Target view in the same window or another window
 core.View{
 	TestID: "tabbar",
 	Desktop: core.DesktopViewProps{
 		DropValueTypes:   []string{"myapp.tab"},
-		OnValueDragEnter: func(e core.ValueDropEvent) { showSlot(e.Position) },
-		OnValueDragMove:  func(e core.ValueDropEvent) { showSlot(e.Position) },
+		DropValueActions: core.DragActionMove,
+		OnValueDragEnter: func(e core.ValueDropEvent) { showSlot(e.Value, e.Position) },
+		OnValueDragMove:  func(e core.ValueDropEvent) { showSlot(e.Value, e.Position) },
 		OnValueDragLeave: func(core.ValueDropEvent) { clearSlot() },
-		OnValueDrop:      func(e core.ValueDropEvent) { moveTabHere(string(e.Data), e.Position) },
+		OnValueDrop:      func(e core.ValueDropEvent) { moveTabHere(e.Value, e.Data, e.Position) },
 	},
 }
 ```
 
-- Return a zero `core.DragValue{}` (empty `Type`) or set `Disabled` to turn dragging off.
-- `DropValueTypes` filters which types a target accepts; leave it empty to accept any type.
-- `OnValueDragEnter`, `OnValueDragMove` and `OnValueDragLeave` report `Type`, `Position` and `PagePosition`; `OnValueDrop` also carries `Data`.
-- `OnDragValueEnd` reports `core.DragMoved` (when `DragValueMove` is set), `core.DragCopied`, or `core.DragCancelled` when cancelled or dropped where nothing accepted it.
-- Test cross-window drags headlessly with `app.StartValueDrag("id:tab-1")` (`MoveTo`, `MoveToPoint`, `Leave`, `DropOn`, `DropAt`, `Cancel`), `app.DragValueTo("id:tab-1", win2, "id:tabbar")`, `app.DropValue` or `app.DragValueOut`.
+- `desktop.StartDrag` returns a `*desktop.DragSession` with `ID()` and `Cancel()`, and fails with `desktop.ErrDragUnsupported` on unsupported targets (mobile, web, simulated environments, and non-windowed scopes) or `desktop.ErrDragInvalid` when `Type` is empty. Check availability ahead of time with `desktop.CanStartDrag(cx)`.
+- `DragOptions.OnEnd` belongs to the session, not the source view: it runs once even when a drop deletes the source view or closes its window. `DragResult` carries both `Operation` (`DragMoved`, `DragCopied`, `DragLinked`, or `DragCancelled`) and `Reason` (`DragEndCompleted`, `DragEndNoTarget`, `DragEndCancelled`, or `DragEndFailed`), distinguishing Escape/cancel from dropping where no target accepted. On Windows OLE, `DoDragDrop` runs a modal message loop on the UI thread (still dispatching window updates); an external target that rejects inside `Drop` with `DROPEFFECT_NONE` reports `DragEndNoTarget`, while Escape, secondary-button abort, capture loss, and `Cancel()` report `DragEndCancelled`.
+- For in-process drags (both within the same window and across windows), `ValueDropEvent` carries `SessionID`, `Data` and typed `Value` synchronously on enter, move and drop. Cross-process drags deliver `Data` on drop with `SessionID == 0` and `Value == nil`. On Wayland, an initial enter may report `(0, 0)` coordinates before motion resolves the target slot.
+- `Actions` defaults to `DragActionCopy`; pass a single flag such as `DragActionMove` when only one operation applies. `DropValueTypes` filters accepted types (empty accepts any), and `DropValueActions` restricts accepted actions (zero accepts any offered action and selects one).
+- Compose with `base/dragdrop` when you want app-drawn in-window reordering and OS-level cross-window transfers: handle local reordering in your gesture and call `desktop.StartDrag` when the pointer leaves the local region or starts a cross-window drag.
+- Test headlessly by triggering your app's gesture, then driving `app.ValueDrag()` (`MoveTo`, `MoveToPoint`, `Leave`, `DropOn`, `DropAt`, `DropOutside`, `Cancel`, `Fail`), or simulate a cross-process drop with `app.DropValue`.

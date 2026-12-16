@@ -47,6 +47,7 @@ var (
 	safeArrayCreateVector                  = oleaut32.NewProc("SafeArrayCreateVector")
 	safeArrayAccessData                    = oleaut32.NewProc("SafeArrayAccessData")
 	safeArrayUnaccessData                  = oleaut32.NewProc("SafeArrayUnaccessData")
+	safeArrayDestroy                       = oleaut32.NewProc("SafeArrayDestroy")
 	iidRawElementProviderSimple            = parseGUID("d6dd68d1-86fd-4332-8666-9abedea2d24c")
 	iidRawElementProviderFragment          = parseGUID("f7063da8-8359-439c-9297-bbc5299a7d87")
 	iidRawElementProviderFragRoot          = parseGUID("620ce2a5-ab8f-40a9-86cb-de3c75599b58")
@@ -72,6 +73,7 @@ const (
 	vtBSTR    = 8
 	vtBool    = 11
 	vtUnknown = 13
+	vtArray   = 0x2000
 
 	patternInvoke         = 10000
 	patternValue          = 10002
@@ -107,6 +109,7 @@ const (
 	propIsDialog              = 30174
 	propFullDescription       = 30159
 	propIsDataValidForForm    = 30103
+	propControllerFor         = 30104
 	propValueValue            = 30045
 	propRangeValueValue       = 30047
 	propExpandCollapseState   = 30070
@@ -719,6 +722,33 @@ func uiaGetPropertyValue(i *uiaIface, id uintptr, out *variant) uintptr {
 					out.vt, out.val = vtUnknown, uint64(uintptr(unsafe.Pointer(provider)))
 					break
 				}
+			}
+		}
+	case propControllerFor:
+		if e.part == 0 {
+			var targets []*uiaElement
+			for _, tid := range v.props.ControlsList() {
+				if target := e.w.view(tid); target != nil && !target.deleted {
+					targets = append(targets, e.w.element(tid, 0))
+				}
+			}
+			if len(targets) > 0 {
+				arr, _, _ := safeArrayCreateVector.Call(vtUnknown, 0, uintptr(len(targets)))
+				if arr == 0 {
+					return 0x8007000E // E_OUTOFMEMORY
+				}
+				var slotsPtr *uintptr
+				if ret, _, _ := safeArrayAccessData.Call(arr, uintptr(unsafe.Pointer(&slotsPtr))); ret != 0 {
+					safeArrayDestroy.Call(arr)
+					return 0x80004005 // E_FAIL
+				}
+				slots := unsafe.Slice(slotsPtr, len(targets))
+				for n, target := range targets {
+					target.addRef()
+					slots[n] = uintptr(unsafe.Pointer(&target.simple))
+				}
+				safeArrayUnaccessData.Call(arr)
+				out.vt, out.val = vtUnknown|vtArray, uint64(arr)
 			}
 		}
 	case propControlType:
@@ -1491,6 +1521,40 @@ func (w *window) uiaFocusChanged(v *view) {
 	}
 	e := w.element(v.id, 0)
 	uiaRaiseAutomationEvent.Call(uintptr(unsafe.Pointer(&e.simple)), eventFocusChanged)
+}
+
+// uiaNotifyHook, when set by tests, intercepts active-descendant UIA notification events.
+var uiaNotifyHook func(provider *uiaElement, text, activity string)
+
+// uiaAnnounceActiveDescendant announces a newly active option from its own UIA
+// provider with NotificationProcessing_MostRecent so rapid arrowing speaks the
+// latest option without moving keyboard focus or changing committed selection.
+func (w *window) uiaAnnounceActiveDescendant(v *view, batchAnnounced map[string]bool) {
+	if v == nil || v.deleted || v.props.ActiveDescendant == 0 {
+		return
+	}
+	target := w.view(v.props.ActiveDescendant)
+	if target == nil || target.deleted {
+		return
+	}
+	el := w.element(target.id, 0)
+	text := el.spec(target).name
+	if text == "" || batchAnnounced[text] {
+		return
+	}
+	if uiaNotifyHook != nil {
+		uiaNotifyHook(el, text, "nsgo.activeDescendant")
+		return
+	}
+	if uiaRaiseNotificationEvent.Find() != nil || !uiaListening() {
+		return
+	}
+	msg, _, _ := sysAllocString.Call(uintptr(unsafe.Pointer(wide(text))))
+	activity, _, _ := sysAllocString.Call(uintptr(unsafe.Pointer(wide("nsgo.activeDescendant"))))
+	const kindItemCompleted, processingMostRecent = 3, 3
+	uiaRaiseNotificationEvent.Call(uintptr(unsafe.Pointer(&el.simple)), kindItemCompleted, processingMostRecent, msg, activity)
+	sysFreeString.Call(msg)
+	sysFreeString.Call(activity)
 }
 
 // uiaAnnounce has assistive technology read text, as a notification.

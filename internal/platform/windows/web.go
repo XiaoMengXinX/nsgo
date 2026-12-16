@@ -140,7 +140,11 @@ type webView struct {
 	lastButton, downCount int
 
 	// recovery is whether the page loads again after its renderer or browser process exits.
-	recovery driver.WebRecovery
+	recovery     driver.WebRecovery
+	terminated   bool              // renderer/browser process exited; drop stale callbacks until a new load starts
+	needsRemake  bool              // browser process exited and controller must be recreated before reloading/loading
+	processGen   uint64            // incremented on process exit, remake and close to drop queued callbacks
+	remakeSource *driver.WebSource // source to load after remake when overriding config.Source
 
 	downloads []*webDownload
 	dispatch  func(driver.Event) // test override for wv.w.engine.Dispatch
@@ -387,7 +391,7 @@ func (wv *webView) downloadStarted(args *comObject) {
 	if args == nil {
 		return
 	}
-	if wv.closed {
+	if wv.closed || wv.terminated {
 		args.call(downloadArgsPutCancel, 1)
 		return
 	}
@@ -529,6 +533,7 @@ func (wv *webView) listen() {
 		}
 		var id uint64
 		a.call(navigationStartingGetNavigationId, uintptr(unsafe.Pointer(&id)))
+		wv.terminated = false
 		wv.starting, wv.started, wv.aborted = nav.URL, id, 0
 		// A selection read before the navigation is of a page going away.
 		wv.speech = 0
@@ -542,7 +547,7 @@ func (wv *webView) listen() {
 		wv.navigated(nav, driver.EventLoadStart, driver.EventNavigationStateChange)
 	}))
 	web.subscribe(webAddNavigationCompleted, newHandler(&iidNavigationCompleted, func(_ uintptr, args unsafe.Pointer) {
-		if wv.closed || wv.web != web {
+		if wv.closed || wv.terminated || wv.web != web {
 			return
 		}
 		a := (*comObject)(args)
@@ -556,8 +561,8 @@ func (wv *webView) listen() {
 		if a.getBool(navigationGetIsSuccess) {
 			if id == wv.ownStarted {
 				source, nav := wv.ownSource, wv.navigation(false)
-				wv.readHistory(func(history *webHistorySnapshot) {
-					if wv.closed || wv.web != web || wv.started != id {
+				wv.readHistory(true, func(history *webHistorySnapshot) {
+					if wv.closed || wv.terminated || wv.web != web || wv.started != id {
 						return
 					}
 					if history != nil && history.CurrentIndex >= 0 && history.CurrentIndex < len(history.Entries) {
@@ -586,9 +591,10 @@ func (wv *webView) listen() {
 			}
 			// WebView2 ends a navigation that turned into a download, or that the page replaced with another, as aborted too, and only then raises DownloadStarting or the next NavigationStarting: the failure waits for them, which drop it.
 			wv.aborted = id
+			gen := wv.processGen
 			time.AfterFunc(webAbortWait, func() {
 				wv.w.post(func() {
-					if !wv.closed && wv.aborted == id {
+					if !wv.closed && !wv.terminated && wv.processGen == gen && wv.aborted == id {
 						wv.aborted = 0
 						wv.report(e)
 					}
@@ -597,7 +603,7 @@ func (wv *webView) listen() {
 		}
 	}))
 	web.subscribe(webAddSourceChanged, newHandler(&iidSourceChanged, func(_ uintptr, args unsafe.Pointer) {
-		if !wv.closed && wv.web == web && !(*comObject)(args).getBool(sourceChangedGetIsNewDocument) {
+		if !wv.closed && !wv.terminated && wv.web == web && !(*comObject)(args).getBool(sourceChangedGetIsNewDocument) {
 			wv.navigationChanged()
 		}
 	}))
@@ -607,7 +613,7 @@ func (wv *webView) listen() {
 		}
 	}))
 	changed := func(_ uintptr, _ unsafe.Pointer) {
-		if wv.web == web {
+		if !wv.closed && !wv.terminated && wv.web == web {
 			wv.navigationChanged()
 		}
 	}
@@ -643,7 +649,7 @@ func (wv *webView) listen() {
 		a.call(permissionPutState, state)
 	}))
 	web.subscribe(webAddWebMessageReceived, newHandler(&iidWebMessageReceived, func(_ uintptr, args unsafe.Pointer) {
-		if wv.closed || wv.web != web || !wv.v.events.Has(driver.EventMessage) {
+		if wv.closed || wv.terminated || wv.web != web || !wv.v.events.Has(driver.EventMessage) {
 			return
 		}
 		// A message that is not a string comes as JSON.
@@ -766,31 +772,84 @@ func (wv *webView) processFailed(args *comObject) {
 	if action == webProcessKeep {
 		return
 	}
+	wv.terminated = true
+	wv.processGen++
+	wv.loading = false
+	wv.cut = wv.started
+	wv.aborted = 0
+	wv.speech = 0
+	wv.ownNavigation = false
+	wv.historySource = nil
+	if action == webProcessRemake {
+		wv.needsRemake = true
+	}
 	url := wv.lastNavigation.URL
-	if action == webProcessReload {
+	if action == webProcessReload && wv.web != nil {
 		url = cmp.Or(wv.web.getString(webGetSource), url)
 	}
+	url = cmp.Or(url, wv.starting, wv.source.Src, wv.source.BaseURL)
 	wv.report(driver.WebProcessGoneEvent(url, webProcessFailedDomain, int(kind), why))
-	if !wv.recovery.Gone() {
+	if wv.closed {
 		return
 	}
 	web := wv.web
+	gen := wv.processGen
+	if !wv.recovery.Gone() {
+		// Stop any in-flight reload navigation in the browser process so the
+		// loop-guarded page does not finish loading in the background.
+		if action == webProcessReload && web != nil {
+			wv.w.post(func() {
+				if !wv.closed && wv.web == web && wv.processGen == gen && wv.terminated {
+					web.call(webStop)
+				}
+			})
+		}
+		return
+	}
 	// After the handler returns, as remake releases the web view raising it.
 	wv.w.post(func() {
-		if wv.closed || wv.web != web {
+		if wv.closed || wv.web != web || wv.processGen != gen {
 			return
 		}
 		switch action {
 		case webProcessReload:
-			wv.historyCommand(driver.WebReload)
+			wv.reload()
 		case webProcessRemake:
-			wv.remake()
+			src := wv.source
+			wv.remake(&src)
 		}
 	})
 }
 
-// remake makes the web view anew in a new environment, as the browser process that held its controller exited, and loads its source again: the page's history went with the process.
-func (wv *webView) remake() {
+// reload reloads the current page, remaking the WebView2 controller if its
+// browser process exited, or falling back to navigate when no page has
+// committed yet.
+func (wv *webView) reload() {
+	if wv.needsRemake {
+		src := wv.source
+		wv.remake(&src)
+		return
+	}
+	if wv.web == nil {
+		return
+	}
+	if wv.lastNavigation.URL == "" {
+		wv.navigate()
+		return
+	}
+	wv.historyCommand(driver.WebReload)
+}
+
+// remake makes the web view anew in a new environment, as the browser process that held its controller exited, and loads overrideSource (or the configured source when nil) again: the page's history went with the process.
+func (wv *webView) remake(overrideSource *driver.WebSource) {
+	wv.needsRemake = false
+	wv.processGen++
+	if overrideSource != nil && *overrideSource != (driver.WebSource{}) {
+		src := *overrideSource
+		wv.remakeSource = &src
+	} else {
+		wv.remakeSource = nil
+	}
 	folder, args, inPrivate, err := webViewEnvironmentSpec(wv.w.profileFolder(), &wv.config)
 	if err != nil {
 		wv.startFailed(err)
@@ -835,13 +894,14 @@ func (wv *webView) remake() {
 // navigationChanged coalesces WebView2's property notifications. A full
 // load reports its start and finish from the navigation handlers.
 func (wv *webView) navigationChanged() {
-	if wv.closed || wv.loading || wv.web == nil || wv.navQueued || !wv.v.events.Has(driver.EventNavigationStateChange) {
+	if wv.closed || wv.terminated || wv.loading || wv.web == nil || wv.navQueued || !wv.v.events.Has(driver.EventNavigationStateChange) {
 		return
 	}
 	wv.navQueued = true
+	gen := wv.processGen
 	wv.w.post(func() {
 		wv.navQueued = false
-		if wv.closed || wv.loading || wv.web == nil {
+		if wv.closed || wv.terminated || wv.processGen != gen || wv.loading || wv.web == nil {
 			return
 		}
 		nav := wv.navigation(false)
@@ -914,6 +974,17 @@ func (wv *webView) configure(c *driver.WebConfig) {
 			Data:       &driver.WebFailure{Err: wv.proxyErr},
 			Navigation: &driver.WebNavigation{URL: c.Source.Src},
 		})
+		return
+	}
+	if wv.needsRemake {
+		if !wv.hasApplied || c.Source != wv.applied.Source ||
+			c.InjectedJavaScript != wv.applied.InjectedJavaScript ||
+			c.InjectedJavaScriptBeforeContent != wv.applied.InjectedJavaScriptBeforeContent ||
+			c.Mobile != wv.applied.Mobile || !maps.Equal(c.Headers, wv.applied.Headers) {
+			wv.recovery.Loaded()
+			wv.remake(nil)
+		}
+		wv.w.redrawAll()
 		return
 	}
 	if wv.ready {
@@ -993,7 +1064,15 @@ func (wv *webView) apply() {
 		wv.setScrolls(!c.NoScroll)
 	}
 	if scripts || c.Source != old.Source || !maps.Equal(c.Headers, old.Headers) {
-		wv.source = c.Source
+		if !first {
+			wv.recovery.Loaded()
+		}
+		if wv.remakeSource != nil {
+			wv.source = *wv.remakeSource
+			wv.remakeSource = nil
+		} else {
+			wv.source = c.Source
+		}
 		wv.navigatePending = true
 		wv.navigateIfReady()
 	}
@@ -1373,8 +1452,27 @@ func (wv *webView) command(c driver.WebCommand, value string, data any) {
 		wv.commands = append(wv.commands, webCommand{c, value, data})
 		return
 	}
+	if wv.needsRemake {
+		switch c {
+		case driver.WebReload:
+			wv.reload()
+		case driver.WebLoad:
+			if src, ok := data.(*driver.WebSource); ok && src != nil {
+				wv.recovery.Loaded()
+				wv.source = *src
+				wv.remake(&wv.source)
+			}
+		case driver.WebSnapshotPage:
+			if req, ok := data.(*webSnapshotRequest); ok {
+				wv.answer(driver.CaptureResult(req.count, nil, errors.New("windows: the web view has no page")))
+			}
+		}
+		return
+	}
 	switch c {
-	case driver.WebReload, driver.WebGoBack, driver.WebGoForward:
+	case driver.WebReload:
+		wv.reload()
+	case driver.WebGoBack, driver.WebGoForward:
 		wv.historyCommand(c)
 	case driver.WebStopLoading:
 		wv.cut = wv.started
@@ -1389,6 +1487,7 @@ func (wv *webView) command(c driver.WebCommand, value string, data any) {
 		}
 	case driver.WebLoad:
 		if src, ok := data.(*driver.WebSource); ok && src != nil {
+			wv.recovery.Loaded()
 			wv.source = *src
 			wv.navigatePending = true
 			wv.navigateIfReady()
@@ -1416,7 +1515,7 @@ func (wv *webView) speakSelection(n uint64) {
 
 // selectionRead is ICoreWebView2ExecuteScriptCompletedHandler's Invoke for speakSelection's scripts.
 func (wv *webView) selectionRead(hr uintptr, result unsafe.Pointer) {
-	if wv.closed || failed(hr) || result == nil {
+	if wv.closed || wv.terminated || failed(hr) || result == nil {
 		return
 	}
 	n, text, ok := selectionAnswer(wideString((*uint16)(result)))
@@ -1600,6 +1699,13 @@ func (wv *webView) close() {
 		wv.focusWindow()
 	}
 	wv.closed = true
+	wv.terminated = false
+	wv.needsRemake = false
+	wv.processGen++
+	wv.loading = false
+	wv.aborted = 0
+	wv.speech = 0
+	wv.remakeSource = nil
 	wv.commands = nil
 	wv.ownEntries = nil
 	wv.historySource = nil

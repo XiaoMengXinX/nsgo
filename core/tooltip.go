@@ -133,9 +133,40 @@ func (st *spanTooltip) hide() {
 // already, presses, and focus as the keyboard moves the focus onto the
 // view or into it (true) and the focus leaves (false).
 type tooltipHooks struct {
+	cx         *Scope
 	content    *node
 	show, hide func()
 	focus      func(on bool)
+}
+
+// clearTooltip removes n's mounted tooltip, disposing its scope if it owns one.
+func (t *Tree) clearTooltip(n *node) {
+	if n.nodeExtra == &zeroExtra || n.tip == nil {
+		return
+	}
+	tip := n.tip
+	if tip.hide != nil {
+		tip.hide()
+	}
+	if t.focusHint == n {
+		t.focusHint = nil
+	}
+	if tip.content != nil {
+		t.detach(tip.content)
+		t.discard(tip.content)
+	}
+	if tip.cx != nil {
+		tip.cx.Dispose()
+	}
+	n.nodeExtra.tip = nil
+	for i, a := range t.tooltips {
+		if a == n {
+			t.tooltips = append(t.tooltips[:i], t.tooltips[i+1:]...)
+			break
+		}
+	}
+	t.tooltipsDirty = true
+	t.touch(n)
 }
 
 // inTooltip follows the current shadow ancestry: a renderer building Elements may move an already mounted element into or out of a tooltip.
@@ -254,7 +285,7 @@ func (t *Tree) updateTooltipDescriptions() {
 	live := t.tooltips[:0]
 	next := make(map[*node]string)
 	for _, anchor := range t.tooltips {
-		if anchor.deleted {
+		if anchor.deleted || anchor.tip == nil {
 			continue
 		}
 		live = append(live, anchor)

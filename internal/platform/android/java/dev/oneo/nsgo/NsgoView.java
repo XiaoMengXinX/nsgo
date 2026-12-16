@@ -499,6 +499,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     /** The keyboard's last motion, from its WindowInsetsAnimation (API 30). */
     private final LayoutTransition.Keyboard keyboardMotion = new LayoutTransition.Keyboard();
     private final Set<Integer> created = new HashSet<>();
+    private final HashSet<String> batchAnnounced = new HashSet<>();
+    private final ArrayList<Node> batchActiveChanged = new ArrayList<>();
 
     // The input accessory bar: the input with focus, and the accessory
     // node shown above the keyboard.
@@ -2386,8 +2388,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     | Protocol.CAP_DEVICE_CREDENTIAL
                     | Protocol.CAP_HEADER_SEARCH
                     | (hasPurchases ? Protocol.CAP_PURCHASES : 0));
-            // The sixth capability byte's bits are all taken: a seventh follows. Its bits: Protocol.CAP_FOLDER_WRITE, Protocol.CAP_NOTIFICATION_IMAGE, Protocol.CAP_PAN_SCROLL_HANDOFF.
-            d.writeByte(Protocol.CAP_FOLDER_WRITE | Protocol.CAP_NOTIFICATION_IMAGE | Protocol.CAP_PAN_SCROLL_HANDOFF);
+            // The sixth capability byte's bits are all taken: a seventh follows. Its bits: Protocol.CAP_FOLDER_WRITE, Protocol.CAP_NOTIFICATION_IMAGE, Protocol.CAP_PAN_SCROLL_HANDOFF, Protocol.CAP_ACTIVE_DESCENDANT.
+            d.writeByte(Protocol.CAP_FOLDER_WRITE | Protocol.CAP_NOTIFICATION_IMAGE | Protocol.CAP_PAN_SCROLL_HANDOFF | Protocol.CAP_ACTIVE_DESCENDANT);
             // The system's dynamic colors end the environment.
             DynamicColors.write(getContext(), d);
         } catch (IOException impossible) {
@@ -4427,6 +4429,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 defaultProps = new byte[in.readInt()];
                 in.readFully(defaultProps);
             }
+            batchAnnounced.clear();
+            batchActiveChanged.clear();
             for (int i = 0, count = in.readInt(); i < count; i++) {
                 int kind = in.readUnsignedByte();
                 int id = in.readInt();
@@ -4468,6 +4472,18 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         }
         layoutCreate = layoutUpdate = layoutDelete = null;
         created.clear();
+        for (int i = 0; i < batchActiveChanged.size(); i++) {
+            Node n = batchActiveChanged.get(i);
+            if (nodes.get(n.id) != n || n.activeDescendant == 0) continue;
+            Node target = nodes.get(n.activeDescendant);
+            if (target == null) continue;
+            String text = !target.label.isEmpty() ? target.label : target.text;
+            if (text != null && !text.isEmpty() && !batchAnnounced.contains(text)) {
+                announceForAccessibility(text);
+            }
+        }
+        batchActiveChanged.clear();
+        batchAnnounced.clear();
         // A control hidden, disabled or covered by a modal no longer holds keys.
         View focused = findFocus();
         Node focusedNode = focused == null ? null : byView.get(focused);
@@ -4739,6 +4755,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             case Protocol.ITEM_SELECTION: {
                 int start = in.readInt(), end = in.readInt();
                 if (n.field != null) n.field.select(start, end);
+                break;
+            }
+            case Protocol.ITEM_INSERT_TEXT: {
+                String text = Protocol.readString(in);
+                if (n != null && n.field != null) n.field.insertText(text);
                 break;
             }
             case Protocol.ITEM_EDIT_MENU: {
@@ -5255,9 +5276,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             case Protocol.ITEM_POPUP_MENU:
                 // Desktops' only; Go writes no fields.
                 break;
-            case Protocol.ITEM_ANNOUNCE:
-                announceForAccessibility(Protocol.readString(in));
+            case Protocol.ITEM_ANNOUNCE: {
+                String text = Protocol.readString(in);
+                if (!text.isEmpty()) batchAnnounced.add(text);
+                announceForAccessibility(text);
                 break;
+            }
             case Protocol.ITEM_BLOCK_NATIVE:
                 // The touch responder stops the scroll views around it.
                 if (n != null && n.view.getParent() != null) {
@@ -8086,6 +8110,14 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         n.level = in.readInt();
         n.scrollTarget = in.readInt();
         n.panScrollHandoff = in.readUnsignedByte() != 0;
+        int prevActiveDescendant = n.activeDescendant;
+        n.activeDescendant = in.readInt();
+        int controlCount = in.readInt();
+        n.controls = controlCount == 0 ? new int[0] : new int[controlCount];
+        for (int i = 0; i < controlCount; i++) n.controls[i] = in.readInt();
+        if (n.activeDescendant != prevActiveDescendant && n.activeDescendant != 0) {
+            batchActiveChanged.add(n);
+        }
         if (n.view instanceof TextNode) ((TextNode) n.view).selectable(selectable, Text.argb(selectionColor));
         View view = n.accessible();
         // A text field's ItemInput enables it.
@@ -9649,9 +9681,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         boolean disabled, selected, checked, mixed, focusable, noFocus, pressed, busy;
         boolean invalid, labelPress;
         int labelFor;
+        int activeDescendant;
         int scrollTarget;
         boolean panScrollHandoff;
         int[] labelledBy = new int[0];
+        int[] controls = new int[0];
         String label = "", text = "", testID = "";
         String described;
         /** Accessibility beyond the role, label and states, as core.ViewProps has it. */

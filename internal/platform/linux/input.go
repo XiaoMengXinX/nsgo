@@ -123,6 +123,9 @@ func clickPressedCallback(gesture uintptr, n int32, x, y float64, data uintptr) 
 	at := driver.Point{X: driver.Points(x), Y: driver.Points(y)}
 	button := gtkGestureSingleGetCurrentButton(gesture)
 	device := gtkGestureGetDevice(gesture)
+	if device != 0 && !isTouch(device) {
+		w.lastPointerDevice = device
+	}
 	if p == nil && w.beginWindowResize(button, device, at) {
 		w.lastPointer, w.pressConsumed, w.pressedDown, w.pressFrom, w.panning, w.windowMove, w.dragOut.from = at, true, false, nil, nil, nil, nil
 		return
@@ -988,18 +991,18 @@ func panPointerKind(touch bool, device uintptr) driver.PointerKind {
 	return driver.PointerMouse
 }
 
-// panDown starts following a drag at p if a view there follows pans, or notes the view a drag there would drag files or an application value out of.
+// panDown starts following a drag at p if a view there follows pans, or notes the view a drag there would drag files out of.
 func (w *window) panDown(p driver.Point, pointer driver.PointerKind) {
 	w.panning, w.dragOut.from = nil, nil
 	root := w.view(w.root)
 	if root == nil {
 		return
 	}
-	v := viewAt(root, p, func(v *view) bool { return v.events.Has(driver.EventPan) || v.dragsFiles() || v.dragsValue() })
+	v := viewAt(root, p, func(v *view) bool { return v.events.Has(driver.EventPan) || v.dragsFiles() })
 	if v == nil {
 		return
 	}
-	if v.dragsFiles() || v.dragsValue() {
+	if v.dragsFiles() {
 		w.dragOut.from = v // the surface's drag source takes it past GTK's drag threshold
 		return
 	}
@@ -1262,7 +1265,7 @@ func (w *window) beginWindowDrag(button uint32, device uintptr, at driver.Point)
 		return false
 	}
 	if control := viewAt(root, at, func(v *view) bool {
-		return v.events.Has(driver.EventPress) || v.events.Has(driver.EventPan) || v.dragsFiles() || v.dragsValue() || v.kind == driver.KindInput || v.kind == driver.KindWeb
+		return v.events.Has(driver.EventPress) || v.events.Has(driver.EventPan) || v.dragsFiles() || v.kind == driver.KindInput || v.kind == driver.KindWeb
 	}); control != nil && control != drag && descendant(control, drag) {
 		return false
 	}
@@ -1465,7 +1468,9 @@ var cbKeysLeave = newCallback(keysLeaveCallback)
 func keysLeaveCallback(controller, data uintptr) {
 	if w := windowOf(data); w != nil {
 		w.releaseKeys()
-		w.releaseMouseButtons()
+		if !hasActiveValueDrag() {
+			w.releaseMouseButtons()
+		}
 	}
 }
 
@@ -1894,6 +1899,11 @@ func (w *window) shieldEvent(event uintptr, fromPopup bool) bool {
 	}
 	if typ == gdkButtonPress {
 		w.shieldScroll.reset()
+	}
+	if typ == gdkButtonPress || typ == gdkMotionNotify {
+		if dev := gdkEventGetDevice(event); dev != 0 && !isTouch(dev) {
+			w.lastPointerDevice = dev
+		}
 	}
 	if typ != gdkMotionNotify && typ != gdkButtonPress && typ != gdkButtonRelease && typ != gdkScrollEvent && typ != gdkTouchpadHold {
 		return false

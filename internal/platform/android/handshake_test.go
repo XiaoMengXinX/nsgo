@@ -73,6 +73,7 @@ func TestJavaHandshakeConstantsMatchGo(t *testing.T) {
 	checkInt("CLIPBOARD_SET", uint32(clipboardSet))
 	checkInt("CLIPBOARD_CLEAR", uint32(clipboardClear))
 	checkBit("FEAT_VIDEO_FRAMES", featVideoFrames)
+	checkBit("FEAT_INSERT_TEXT", featInsertText)
 }
 
 // TestHandshakeCompatibilityMatrix verifies protocol negotiation across matching peers,

@@ -370,6 +370,9 @@ const (
 	flagPeerQueued
 	flagClassKidsQueued
 	flagHasTooltip
+	flagElement
+	flagClassShared
+	flagClassEnvBound
 )
 
 // nodeExtra holds rare per-node element payloads and feature state, allocated
@@ -430,8 +433,10 @@ type nodeExtra struct {
 	place, held *Holder
 	// placeholder is the unbuilt row of a lazy Each this view stands in for.
 	placeholder rowPlaceholder
-	// elem is the Element the node is, which its own owner releases.
-	elem *Element
+	// elemState holds optional per-prop composition state for an Element
+	// (state style overrides, classList, Scroll NoShrink, Input InputSource);
+	// nil for ordinary elements.
+	elemState *elementState
 	// selection holds rich Markdown/HTML selection semantics when set (e.g. by base/textview).
 	selection *selectionNode
 	endStop   func() bool // stops the OnTransitionEnd waiting for its transition
@@ -536,6 +541,11 @@ func (n *node) setBase(t *Tree, s *Style) {
 	n.base = t.internStyle(s)
 }
 
+func (n *node) setSharedBase(ss *SharedStyle) {
+	n.flags &^= flagBaseOwned
+	n.base = ss.ptr()
+}
+
 func (n *node) ownBase() *Style {
 	if n.flags&flagBaseOwned == 0 {
 		cp := *n.base
@@ -586,9 +596,18 @@ func (n *node) setHandlers(h handlers) {
 	*n.h = h
 }
 
+func (n *node) ownClasses() *nodeClasses {
+	if n.cls != nil && n.hasFlag(flagClassShared) {
+		cp := *n.cls
+		n.cls = &cp
+		n.flags &^= flagClassShared
+	}
+	return n.cls
+}
+
 func (n *node) hasParentSpacing() bool {
 	p := n.nativeParent()
-	return p != nil && p.cls != nil && (p.cls.props.hasSpaceX || p.cls.props.hasSpaceY)
+	return p != nil && p.cls != nil && (p.cls.spacing.hasSpaceX || p.cls.spacing.hasSpaceY)
 }
 
 type handlers struct {
@@ -619,7 +638,6 @@ type handlers struct {
 	fileEnter, fileLeave                 func()
 	fileDrop                             func([]string)
 	dragFilesEnd                         func(DragOperation)
-	dragValueEnd                         func(DragOperation)
 	valueEnter, valueMove, valueLeave    func(ValueDropEvent)
 	valueDrop                            func(ValueDropEvent)
 	action                               func(string)
@@ -646,7 +664,7 @@ func (h *handlers) empty() bool {
 		h.pan == nil && h.pinch == nil && h.rotation == nil &&
 		h.wheel == nil &&
 		h.fileEnter == nil && h.fileLeave == nil && h.fileDrop == nil && h.dragFilesEnd == nil &&
-		h.dragValueEnd == nil && h.valueEnter == nil && h.valueMove == nil && h.valueLeave == nil && h.valueDrop == nil &&
+		h.valueEnter == nil && h.valueMove == nil && h.valueLeave == nil && h.valueDrop == nil &&
 		h.action == nil && h.canvasAction == nil && h.transitionEnd == nil
 }
 
@@ -1666,7 +1684,7 @@ func (t *Tree) discard(n *node) {
 	if n.deleted {
 		return
 	}
-	if n.elem != nil && !n.elem.released {
+	if n.hasFlag(flagElement) {
 		// An element only leaves; its owner releases it.
 		n.parent = nil
 		return
@@ -1946,22 +1964,33 @@ func (t *Tree) restyle(n *node) bool {
 		n.restyled = true
 		t.ending = append(t.ending, n)
 	}
-	// Fast path: static view sharing its interned base style directly.
-	if n.dyn == nil && n.cls == nil && !n.hasFlag(flagBaseOwned) &&
-		!n.base.hasStateStyles() && !n.base.hasZeroSentinel() &&
-		n.env == nil && (n.screen == nil || !n.screen.hidden) &&
-		len(t.suspended) == 0 && !n.hasParentSpacing() {
-		if f := n.nativeParent(); f != nil && f.showsExpanded {
-			p := n.labelProps()
-			t.showTrigger(n, &p)
+	// Fast path: static view sharing its interned base style directly, or a
+	// classed view with no inline style sharing its resolved normal class style.
+	if n.dyn == nil && !n.hasFlag(flagBaseOwned) && n.env == nil &&
+		(n.screen == nil || !n.screen.hidden) && len(t.suspended) == 0 && !n.hasParentSpacing() {
+		var shared *Style
+		switch {
+		case n.cls == nil:
+			if !n.base.hasStateStyles() && !n.base.hasZeroSentinel() {
+				shared = n.base
+			}
+		case n.base == &zeroStyle && !n.cls.related && n.cls.important == &zeroStyle &&
+			!n.cls.normal.hasStateStyles() && !n.cls.normal.hasZeroSentinel():
+			shared = n.cls.normal
 		}
-		z, sticky := n.stackRank()
-		was := n.style
-		lines, overflow, pointer, visibility, display := was.NumberOfLines, was.TextOverflow, was.PointerEvents, was.Visibility, was.Display
-		n.style = n.base
-		n.flags &^= flagStyleOwned
-		n.covered = false
-		return t.finishRestyle(n, z, sticky, lines, overflow, pointer, visibility, display)
+		if shared != nil {
+			if f := n.nativeParent(); f != nil && f.showsExpanded {
+				p := n.labelProps()
+				t.showTrigger(n, &p)
+			}
+			z, sticky := n.stackRank()
+			was := n.style
+			lines, overflow, pointer, visibility, display := was.NumberOfLines, was.TextOverflow, was.PointerEvents, was.Visibility, was.Display
+			n.style = shared
+			n.flags &^= flagStyleOwned
+			n.covered = false
+			return t.finishRestyle(n, z, sticky, lines, overflow, pointer, visibility, display)
+		}
 	}
 	p := n.labelProps()
 	p.Checked = p.Checked || n.part.Checked
@@ -2517,9 +2546,6 @@ func (t *Tree) mountView(cx *Scope, parent *node, v View) {
 	if files := v.Desktop.DragFiles; files != nil {
 		cx.renderEffect(func() { t.setDragFiles(n, files()) })
 	}
-	if val := v.Desktop.DragValue; val != nil {
-		cx.renderEffect(func() { t.setDragValue(n, val()) })
-	}
 	if v.Follow != nil {
 		t.bindFollow(cx, n, v)
 	}
@@ -2630,7 +2656,7 @@ func (t *Tree) setViewParts(n *node, v View) {
 		layout: v.OnLayout, contextMenu: v.OnContextMenu, touch: v.OnTouch, touchCapture: v.OnTouchCapture,
 		pan: v.OnPan, pinch: v.OnPinch, rotation: v.OnRotation, wheel: v.OnWheel,
 		fileEnter: v.OnFileDragEnter, fileLeave: v.OnFileDragLeave, fileDrop: v.OnFileDrop, dragFilesEnd: v.Desktop.OnDragFilesEnd,
-		dragValueEnd: v.Desktop.OnDragValueEnd, valueEnter: v.Desktop.OnValueDragEnter, valueMove: v.Desktop.OnValueDragMove, valueLeave: v.Desktop.OnValueDragLeave, valueDrop: v.Desktop.OnValueDrop,
+		valueEnter: v.Desktop.OnValueDragEnter, valueMove: v.Desktop.OnValueDragMove, valueLeave: v.Desktop.OnValueDragLeave, valueDrop: v.Desktop.OnValueDrop,
 		focus: v.OnFocus, blur: v.OnBlur, keyDown: v.OnKeyDown, keyUp: v.OnKeyUp, transitionEnd: v.OnTransitionEnd,
 		action: v.OnAccessibilityAction})
 	if v.Responder != nil || n.nodeExtra != &zeroExtra {
@@ -2651,7 +2677,7 @@ func (t *Tree) setViewParts(n *node, v View) {
 		LiveRegion: liveRegion(v.Role, v.LiveRegion), TestID: v.TestID, MultiSelectable: v.MultiSelectable, WindowDrag: v.Desktop.WindowDrag, SelectionArea: v.Selectable, PointerEvents: v.PointerEvents, HitSlop: v.HitSlop,
 		DelayLongPress: v.DelayLongPress, NoFocus: v.NoFocus, FocusScope: v.FocusScope, Ripple: v.Android.Ripple,
 		PanActivation: v.PanActivation, PanScrollHandoff: v.PanScrollHandoff, DragFilesMove: v.Desktop.DragFilesMove,
-		DragValueMove: v.Desktop.DragValueMove, AcceptsValueDrop: v.Desktop.OnValueDrop != nil, DropValueTypes: dropValueTypes})
+		AcceptsValueDrop: v.Desktop.OnValueDrop != nil, DropValueActions: driver.DragActions(v.Desktop.DropValueActions), DropValueTypes: dropValueTypes})
 	if v.IOS.BackdropMaterial != 0 || v.Android.Elevation != 0 || n.nodeExtra != &zeroExtra {
 		ex := n.ownExtra()
 		ex.material, ex.elevation = v.IOS.BackdropMaterial, v.Android.Elevation
@@ -2922,8 +2948,17 @@ func (t *Tree) inputSourced(v Input) (focus, blur func()) {
 func (t *Tree) mountInput(cx *Scope, parent *node, v Input) {
 	n := t.newNode(driver.KindInput, parent, cx)
 	t.setLabels(n, nil, v.LabelledBy)
-	t.bindActiveDescendant(cx, n, v.ActiveDescendant, v.ActiveDescendantFunc)
-	t.bindControls(cx, n, v.Controls, v.ControlsFunc)
+	activeFn, controlsFn := v.ActiveDescendantFunc, v.ControlsFunc
+	if v.Suggest != nil {
+		if v.ActiveDescendant == nil && activeFn == nil {
+			activeFn = v.Suggest.ActiveDescendant
+		}
+		if len(v.Controls) == 0 && controlsFn == nil {
+			controlsFn = v.Suggest.Controls
+		}
+	}
+	t.bindActiveDescendant(cx, n, v.ActiveDescendant, activeFn)
+	t.bindControls(cx, n, v.Controls, controlsFn)
 	t.setClasses(n, v.Class)
 	t.bindStyle(cx, n, v.Style, v.StyleFunc)
 	focus, blur := t.inputSourced(v)
@@ -3677,36 +3712,23 @@ func (t *Tree) Dispatch(ev driver.Event) {
 		}
 	case driver.EventValueDragEnter:
 		if h.valueEnter != nil && !n.labelProps().Disabled {
-			t.within(n.owner, func() {
-				h.valueEnter(ValueDropEvent{Type: ev.Text, Position: ev.Point, PagePosition: ev.Page})
-			})
+			dropEv := t.valueDropEvent(ev, true)
+			t.within(n.owner, func() { h.valueEnter(dropEv) })
 		}
 	case driver.EventValueDragMove:
 		if h.valueMove != nil && !n.labelProps().Disabled {
-			t.within(n.owner, func() {
-				h.valueMove(ValueDropEvent{Type: ev.Text, Position: ev.Point, PagePosition: ev.Page})
-			})
+			dropEv := t.valueDropEvent(ev, true)
+			t.within(n.owner, func() { h.valueMove(dropEv) })
 		}
 	case driver.EventValueDragLeave:
 		if h.valueLeave != nil {
-			t.within(n.owner, func() {
-				h.valueLeave(ValueDropEvent{Type: ev.Text, Position: ev.Point, PagePosition: ev.Page})
-			})
+			dropEv := t.valueDropEvent(ev, false)
+			t.within(n.owner, func() { h.valueLeave(dropEv) })
 		}
 	case driver.EventValueDrop:
 		if h.valueDrop != nil && !n.labelProps().Disabled {
-			var data []byte
-			if b, ok := ev.Data.([]byte); ok {
-				data = bytes.Clone(b)
-			}
-			t.within(n.owner, func() {
-				h.valueDrop(ValueDropEvent{Type: ev.Text, Data: data, Position: ev.Point, PagePosition: ev.Page})
-			})
-		}
-	case driver.EventDragValueEnd:
-		if h.dragValueEnd != nil {
-			end := h.dragValueEnd
-			t.within(n.owner, func() { end(DragOperation(ev.Index)) })
+			dropEv := t.valueDropEvent(ev, true)
+			t.within(n.owner, func() { h.valueDrop(dropEv) })
 		}
 	case driver.EventLoadStart:
 		call(h.loadStart)
@@ -3983,6 +4005,40 @@ func (t *Tree) keyUp(ev driver.Event) {
 }
 
 // mouseButton records ev's button going down or coming up and runs OnMouseDown or OnMouseUp of view ev.ID, a view gone or ID 0 hearing nothing.
+func (t *Tree) valueDropEvent(ev driver.Event, includePayload bool) ValueDropEvent {
+	out := ValueDropEvent{
+		Type:         ev.Text,
+		Position:     ev.Point,
+		PagePosition: ev.Page,
+	}
+	if p, ok := ev.Data.(*driver.ValueDragPayload); ok && p != nil {
+		out.SessionID = DragSessionID(p.SessionID)
+		out.Actions = DragActions(p.Actions)
+		out.Operation = DragOperation(p.Operation)
+		if includePayload {
+			if len(p.Data) > 0 {
+				out.Data = bytes.Clone(p.Data)
+			}
+			if out.SessionID != 0 {
+				if sess := t.rt.dragSessions[out.SessionID]; sess != nil {
+					out.Value = sess.value
+					if out.Data == nil && len(sess.data) > 0 {
+						out.Data = bytes.Clone(sess.data)
+					}
+					if out.Actions == 0 {
+						out.Actions = sess.actions
+					}
+				}
+			}
+		}
+	} else if includePayload {
+		if b, ok := ev.Data.([]byte); ok && len(b) > 0 {
+			out.Data = bytes.Clone(b)
+		}
+	}
+	return out
+}
+
 func (t *Tree) mouseButton(ev driver.Event, down bool) {
 	t.holdMouseButton(ev.Button, down)
 	n := t.node(ev.ID)

@@ -342,6 +342,8 @@ type web struct {
 	ruling        bool                         // WebKit compiles WebConfig.Subresources' filter, which loads wait for
 	proxyErr      error                        // non-nil when WebConfig.Proxy is invalid; loadWeb reports OnError instead of connecting directly
 	recovery      driver.WebRecovery           // whether the page loads again when the web process ends
+	terminated    bool                         // the web process ended; drop stale callbacks until a new load starts
+	processGen    uint64                       // incremented on process termination and close to drop queued callbacks
 
 	lastNavigation   driver.WebNavigation
 	navigationQueued bool
@@ -463,6 +465,7 @@ func (w *window) configureWeb(v *view, c *driver.WebConfig) {
 	w.webBackground(v)
 	// Scripts apply to pages loaded from now on: load again.
 	if first || scripts || c.Source != old.Source || !maps.Equal(c.Headers, old.Headers) {
+		v.web.recovery.Loaded()
 		v.web.source = c.Source
 		w.loadWeb(v)
 	}
@@ -795,7 +798,7 @@ func finishWebSchemeError(request uintptr, code int32, message string) {
 // webDownloadStartedCallback takes a download a network session started for the view whose page asked for it, when the view saves downloads, and cancels it otherwise.
 func webDownloadStartedCallback(_, download, _ uintptr) {
 	w, v := webPageOf(webkitDownloadGetWebView(download))
-	if v == nil || v.web.config.DownloadDir == "" {
+	if v == nil || v.web.terminated || v.web.config.DownloadDir == "" {
 		webkitDownloadCancel(download)
 		return
 	}
@@ -992,13 +995,7 @@ func (w *window) webCommand(v *view, c driver.WebCommand, value string, data any
 	page := v.web.widget
 	switch c {
 	case driver.WebReload:
-		if v.web.ownPage && v.web.source.HTML != "" {
-			w.loadWeb(v)
-			return
-		}
-		v.web.prepareNavigation()
-		v.web.ownNavigation, v.web.ownStep = v.web.ownPage, ""
-		webkitWebViewReload(page)
+		w.reloadWeb(v)
 	case driver.WebGoBack:
 		if v.web.htmlStart != nil && !v.web.htmlShown && webkitBackForwardListGetCurrentItem(webkitWebViewGetBackForwardList(page)) == v.web.htmlAnchor {
 			v.web.source = *v.web.htmlStart
@@ -1028,10 +1025,29 @@ func (w *window) webCommand(v *view, c driver.WebCommand, value string, data any
 		}
 	case driver.WebLoad:
 		if src, ok := data.(*driver.WebSource); ok && src != nil {
+			v.web.recovery.Loaded()
 			v.web.source = *src
 			w.loadWeb(v)
 		}
 	}
+}
+
+// reloadWeb reloads the current page, replaying HTML bytes or falling back to
+// the app's source when WebKit has no committed URI to reload (for example
+// after the web process terminated before committing).
+func (w *window) reloadWeb(v *view) {
+	wv := v.web
+	if wv == nil || wv.widget == 0 {
+		return
+	}
+	uri := goString(webkitWebViewGetURI(wv.widget))
+	if wv.page == "" || uri == "" || (wv.ownPage && wv.source.HTML != "") {
+		w.loadWeb(v)
+		return
+	}
+	wv.prepareNavigation()
+	wv.ownNavigation, wv.ownStep = wv.ownPage, ""
+	webkitWebViewReload(wv.widget)
 }
 
 func evaluate(page uintptr, script string) {
@@ -1068,6 +1084,10 @@ func (w *window) speakWebSelection(v *view, n uint64) {
 // closeWeb stops v's page, cancels its downloads and lets it go.
 func (w *window) closeWeb(v *view) {
 	wv := v.web
+	wv.processGen++
+	wv.terminated = false
+	wv.speech = 0
+	wv.bridge.processTerminated()
 	if wv.htmlAnchor != 0 {
 		gObjectUnref(wv.htmlAnchor)
 	}
@@ -1224,14 +1244,15 @@ func webHistoryChangedCallback(list, _, _, data uintptr) {
 // notifications. Full loads report their state through load-changed.
 func webNavigationChangedCallback(instance, _, data uintptr) {
 	w, v := webOf(data, instance)
-	if v == nil || v.web.navigationQueued || !v.events.Has(driver.EventNavigationStateChange) {
+	if v == nil || v.web.terminated || v.web.navigationQueued || !v.events.Has(driver.EventNavigationStateChange) {
 		return
 	}
 	wv := v.web
 	wv.navigationQueued = true
+	gen := wv.processGen
 	w.post(func() {
 		wv.navigationQueued = false
-		if w.closing.Load() || v.deleted || v.web != wv || wv.page == "" || wv.refused || wv.restoring || webkitWebViewIsLoading(wv.widget) != 0 {
+		if w.closing.Load() || v.deleted || v.web != wv || wv.terminated || wv.processGen != gen || wv.page == "" || wv.refused || wv.restoring || webkitWebViewIsLoading(wv.widget) != 0 {
 			return
 		}
 		nav := webNavigation(v, goString(webkitWebViewGetURI(wv.widget)), false)
@@ -1249,6 +1270,7 @@ func webLoadChangedCallback(page uintptr, event uint32, data uintptr) {
 	}
 	switch event {
 	case webkitLoadStarted:
+		v.web.terminated = false
 		v.web.failed = false
 		// A selection read before the navigation is of a page going away.
 		v.web.speech = 0
@@ -1266,10 +1288,16 @@ func webLoadChangedCallback(page uintptr, event uint32, data uintptr) {
 			w.navigated(v, true, driver.EventLoadStart)
 		}
 	case webkitLoadRedirected:
+		if v.web.terminated {
+			return
+		}
 		if v.web.bridge.loadRedirected() {
 			installWebScripts(v.web)
 		}
 	case webkitLoadCommitted:
+		if v.web.terminated {
+			return
+		}
 		uri := goString(webkitWebViewGetURI(page))
 		own, restoring := v.web.ownNavigation && (v.web.ownStep == "" || uri == v.web.ownStep), v.web.restoring
 		start := v.web.startPending || v.web.uriPending
@@ -1311,6 +1339,9 @@ func webLoadChangedCallback(page uintptr, event uint32, data uintptr) {
 			evaluate(page, script)
 		}
 	case webkitLoadFinished:
+		if v.web.terminated {
+			return
+		}
 		if v.web.ownPage && !v.web.failed {
 			v.web.rememberHistory()
 		}
@@ -1328,7 +1359,7 @@ func webLoadChangedCallback(page uintptr, event uint32, data uintptr) {
 // webResourceStartedCallback reports a page-made load's start as its main resource request starts, before the response or commit. WebKitGTK sets the main resource before this signal, so frame and subresource requests never take the pending start. Loads without a resource (about: pages or cached history) fall back to their committed URI in webLoadChangedCallback. A restricted view's page of a page's own making that its config refuses, such as a blob: page, is refused at its main-frame response (webPolicyCallback), so its start stays held and is never reported, as on the other platforms, which refuse it before it starts.
 func webResourceStartedCallback(page, resource, request, data uintptr) {
 	w, v := webOf(data, page)
-	if v == nil || !v.web.uriPending || v.web.startPending || resource != webkitWebViewGetMainResource(page) {
+	if v == nil || v.web.terminated || !v.web.uriPending || v.web.startPending || resource != webkitWebViewGetMainResource(page) {
 		return
 	}
 	uri := goString(webkitURIRequestGetURI(request))
@@ -1348,20 +1379,28 @@ func webProcessTerminatedCallback(page uintptr, reason uint32, data uintptr) {
 	if v == nil {
 		return
 	}
+	wv := v.web
+	wv.terminated = true
+	wv.processGen++
+	wv.failed = false
+	wv.speech = 0
+	wv.ownNavigation, wv.ownStep = false, ""
+	wv.aboutPending, wv.startPending, wv.uriPending = false, false, false
+	wv.refused, wv.restoring = false, false
+	wv.bridge.processTerminated()
 	words := ""
 	if reason < uint32(len(webTerminationReasons)) {
 		words = webTerminationReasons[reason]
 	}
-	uri := cmp.Or(goString(webkitWebViewGetURI(page)), v.web.page, v.web.source.Src, v.web.source.BaseURL)
+	uri := cmp.Or(goString(webkitWebViewGetURI(page)), wv.page, wv.source.Src, wv.source.BaseURL)
 	ev := driver.WebProcessGoneEvent(uri, "WebKitWebProcessTerminationReason", int(reason), words)
 	ev.ID = v.id
 	w.report(v, ev)
-	if v.web.recovery.Gone() {
-		if v.web.page == "" {
-			w.loadWeb(v)
-		} else {
-			w.webCommand(v, driver.WebReload, "", nil)
-		}
+	if w.closing.Load() || v.deleted || v.web != wv || wv.widget == 0 {
+		return
+	}
+	if wv.recovery.Gone() {
+		w.reloadWeb(v)
 	}
 }
 
@@ -1376,6 +1415,9 @@ func webLoadFailedCallback(page uintptr, event uint32, uri, gerr uintptr, data u
 	w, v := webOf(data, page)
 	if v == nil {
 		return 0
+	}
+	if v.web.terminated {
+		return 1
 	}
 	// A start awaiting the request or commit is still reported before its failure, but never for a refused page.
 	if (v.web.startPending || v.web.uriPending) && v.web.config.Navigable(goString(uri)) {
@@ -1438,6 +1480,10 @@ func webPolicyCallback(page, decision uintptr, kind uint32, data uintptr) int32 
 	allowed := v.web.config.Navigable
 	switch kind {
 	case webkitResponse:
+		if v.web.terminated {
+			webkitPolicyDecisionIgnore(decision)
+			return 1
+		}
 		if !webkitResponseDecisionIsMainFrame(decision) {
 			return 0
 		}
@@ -1455,6 +1501,10 @@ func webPolicyCallback(page, decision uintptr, kind uint32, data uintptr) int32 
 			allowed = v.web.config.SourceNavigable
 		}
 	case webkitNewWindowAction:
+		if v.web.terminated {
+			webkitPolicyDecisionIgnore(decision)
+			return 1
+		}
 		url = goString(webkitURIRequestGetURI(webkitNavigationActionGetRequest(webkitNavigationDecisionGetAction(decision))))
 	default:
 		action := webkitNavigationDecisionGetAction(decision)
@@ -1531,7 +1581,7 @@ func webMessageCallback(content, value uintptr, data uintptr) {
 	if p != 0 {
 		gFree(p)
 	}
-	if v.web.refused {
+	if v.web.terminated || v.web.refused {
 		return
 	}
 	payload, origin, pageURL, ok := v.web.bridge.accept(text)

@@ -37,6 +37,8 @@ import (
 const (
 	appKitPath             = "/System/Library/Frameworks/AppKit.framework/AppKit"
 	axAttrInvalid          = "AXInvalid"
+	axAttrActiveElement    = "AXActiveElement"
+	axAttrLinkedUIElements = "AXLinkedUIElements"
 	axInvalidStatusChanged = "AXInvalidStatusChanged"
 )
 
@@ -99,17 +101,34 @@ func accessMethods() []objc.MethodDef {
 			if v == nil || !v.axElement || names == 0 {
 				return names
 			}
-			return axAddAttr(names, axAttrInvalid)
+			names = axAddAttr(names, axAttrInvalid)
+			if v.activeDescendantElement() != 0 {
+				names = axAddAttr(names, axAttrActiveElement)
+			}
+			if len(v.controlledElements()) > 0 {
+				names = axAddAttr(names, axAttrLinkedUIElements)
+			}
+			return names
 		}},
 		{Cmd: sel("accessibilityAttributeValue:"), Fn: func(self objc.ID, cmd objc.SEL, name objc.ID) objc.ID {
-			if v := views[self]; v != nil && v.axElement && apple.GoString(name) == axAttrInvalid {
-				return axInvalidValue(v.viewProps().Invalid)
+			if v := views[self]; v != nil && v.axElement {
+				switch apple.GoString(name) {
+				case axAttrInvalid:
+					return axInvalidValue(v.viewProps().Invalid)
+				case axAttrActiveElement:
+					return v.activeDescendantElement()
+				case axAttrLinkedUIElements:
+					return nsArray(v.controlledElements())
+				}
 			}
 			return apple.SendSuper[objc.ID](self, cmd, name)
 		}},
 		{Cmd: sel("accessibilityIsAttributeSettable:"), Fn: func(self objc.ID, cmd objc.SEL, name objc.ID) bool {
-			if v := views[self]; v != nil && v.axElement && apple.GoString(name) == axAttrInvalid {
-				return false
+			if v := views[self]; v != nil && v.axElement {
+				switch apple.GoString(name) {
+				case axAttrInvalid, axAttrActiveElement, axAttrLinkedUIElements:
+					return false
+				}
 			}
 			return apple.SendSuper[bool](self, cmd, name)
 		}},
@@ -132,6 +151,12 @@ func accessMethods() []objc.MethodDef {
 				return v.viewProps().Position.RowCount
 			}
 			return 0
+		}},
+		{Cmd: sel("accessibilityLinkedUIElements"), Fn: func(self objc.ID, _ objc.SEL) objc.ID {
+			if v := views[self]; v != nil {
+				return nsArray(v.controlledElements())
+			}
+			return nsArray(nil)
 		}},
 		{Cmd: sel("accessibilityTitleUIElement"), Fn: func(self objc.ID, _ objc.SEL) objc.ID {
 			if v := views[self]; v != nil {
@@ -322,6 +347,64 @@ func (v *view) titleUIElement() objc.ID {
 	return 0
 }
 
+// controlledElements returns the exposed accessibility elements for ViewProps.Controls in declared order.
+func (v *view) controlledElements() []objc.ID {
+	if v.surface == nil {
+		return nil
+	}
+	ids := v.viewProps().ControlsList()
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]objc.ID, 0, len(ids))
+	for _, id := range ids {
+		if int(id) < len(v.surface.views) {
+			if target := v.surface.views[id]; target != nil {
+				if el := target.accessElement(); el != 0 {
+					out = append(out, el)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// activeDescendantView returns the live mounted view referenced by ViewProps.ActiveDescendant, or nil.
+func (v *view) activeDescendantView() *view {
+	if v.surface == nil {
+		return nil
+	}
+	id := v.viewProps().ActiveDescendant
+	if id == 0 || int(id) >= len(v.surface.views) {
+		return nil
+	}
+	return v.surface.views[id]
+}
+
+// activeDescendantElement returns the exposed accessibility element for ViewProps.ActiveDescendant, or 0.
+func (v *view) activeDescendantElement() objc.ID {
+	if target := v.activeDescendantView(); target != nil {
+		return target.accessElement()
+	}
+	return 0
+}
+
+// announceActiveDescendant speaks the newly active option through VoiceOver without moving keyboard focus.
+func (v *view) announceActiveDescendant() {
+	target := v.activeDescendantView()
+	if target == nil {
+		return
+	}
+	text := target.spokenLabel()
+	if text == "" {
+		return
+	}
+	if v.surface != nil && v.surface.batchAnnounced[text] {
+		return
+	}
+	announceWith(text, driver.LiveRegionPolite)
+}
+
 // nsArray returns an autoreleased array of items.
 func nsArray(items []objc.ID) objc.ID {
 	class := objc.ID(apple.Class("NSArray"))
@@ -354,6 +437,9 @@ func (v *view) setProps(p *driver.ViewProps) {
 	}
 	if v.propsSet && p.Label != old.Label {
 		v.announceLive(p.Label)
+	}
+	if p.ActiveDescendant != old.ActiveDescendant && p.ActiveDescendant != 0 && (v.surface == nil || !v.surface.inBatch) {
+		v.announceActiveDescendant()
 	}
 	v.propsSet = true
 }
@@ -461,6 +547,12 @@ func editorAccessMethods(cell bool) []objc.MethodDef {
 		return nil
 	}
 	return []objc.MethodDef{
+		{Cmd: sel("accessibilityLinkedUIElements"), Fn: func(self objc.ID, cmd objc.SEL) objc.ID {
+			if v := owner(self); v != nil {
+				return nsArray(v.controlledElements())
+			}
+			return apple.SendSuper[objc.ID](self, cmd)
+		}},
 		{Cmd: sel("accessibilityTitleUIElement"), Fn: func(self objc.ID, cmd objc.SEL) objc.ID {
 			if v := owner(self); v != nil {
 				return v.titleUIElement()
@@ -482,8 +574,11 @@ func editorAccessMethods(cell bool) []objc.MethodDef {
 			return apple.SendSuper[objc.ID](self, cmd, name)
 		}},
 		{Cmd: sel("accessibilityIsAttributeSettable:"), Fn: func(self objc.ID, cmd objc.SEL, name objc.ID) bool {
-			if v := owner(self); v != nil && apple.GoString(name) == axAttrInvalid {
-				return false
+			if v := owner(self); v != nil {
+				switch apple.GoString(name) {
+				case axAttrInvalid, axAttrActiveElement, axAttrLinkedUIElements:
+					return false
+				}
 			}
 			return apple.SendSuper[bool](self, cmd, name)
 		}},
@@ -498,6 +593,12 @@ func editorAccessMethods(cell bool) []objc.MethodDef {
 					continue
 				}
 				names = axAddAttr(names, name)
+			}
+			if v.activeDescendantElement() != 0 {
+				names = axAddAttr(names, axAttrActiveElement)
+			}
+			if len(v.controlledElements()) > 0 {
+				names = axAddAttr(names, axAttrLinkedUIElements)
 			}
 			return names
 		}},
@@ -586,6 +687,10 @@ func (v *view) editorAttribute(name string) (objc.ID, bool) {
 		}
 	case axAttrInvalid:
 		return axInvalidValue(p.Invalid), true
+	case axAttrActiveElement:
+		return v.activeDescendantElement(), true
+	case axAttrLinkedUIElements:
+		return nsArray(v.controlledElements()), true
 	}
 	return 0, false
 }

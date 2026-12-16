@@ -61,6 +61,7 @@ var (
 	gtkAccessibleResetState          func(uintptr, int32)
 	gtkAccessibleAnnounce            func(uintptr, *byte, int32)
 	gtkLabelGetType                  func() uintptr
+	gtkAccessibleGetType             func() uintptr
 	gtkAccessibleRangeGetType        func() uintptr
 	gtkAccessibleRelationGetType     func() uintptr
 	gtkAccessibleUpdateRelationValue func(uintptr, int32, *int32, *gValue)
@@ -69,6 +70,7 @@ var (
 	gtkAccessibleListNewFromList     func(uintptr) uintptr
 	gListAppend                      func(uintptr, uintptr) uintptr
 	gListFree                        func(uintptr)
+	gValueSetObject                  func(*gValue, uintptr)
 	gTypeAddInterfaceStatic          func(uintptr, uintptr, *gInterfaceInfo)
 )
 
@@ -90,8 +92,10 @@ func bindAccess() {
 	purego.RegisterLibFunc(&gValueSetDouble, gobjectLib, "g_value_set_double")
 	bindSyscall(&gValueSetBoolean, gobjectLib, "g_value_set_boolean")
 	bindSyscall(&gValueSetInt, gobjectLib, "g_value_set_int")
+	bindSyscall(&gValueSetObject, gobjectLib, "g_value_set_object")
 	purego.RegisterLibFunc(&gTypeClassRef, gobjectLib, "g_type_class_ref")
 	purego.RegisterLibFunc(&gEnumGetValueByNick, gobjectLib, "g_enum_get_value_by_nick")
+	purego.RegisterLibFunc(&gtkAccessibleGetType, gtkLib, "gtk_accessible_get_type")
 	purego.RegisterLibFunc(&gtkAccessibleRoleGetType, gtkLib, "gtk_accessible_role_get_type")
 	purego.RegisterLibFunc(&gtkAccessiblePropertyGetType, gtkLib, "gtk_accessible_property_get_type")
 	purego.RegisterLibFunc(&gtkAccessibleStateGetType, gtkLib, "gtk_accessible_state_get_type")
@@ -555,25 +559,83 @@ func (w *window) updateLabelRelation(v *view) {
 	if v.deleted || v.widget == 0 {
 		return
 	}
-	relation := enumValue("relation", "labelled-by")
+	w.setAccessibleListRelation(v.widget, enumValue("relation", "labelled-by"), v.props.LabelledBy)
+	w.updateActiveAndControlsRelations(v)
+}
+
+func (w *window) setAccessibleListRelation(acc uintptr, relation int32, ids *[]driver.NodeID) {
+	if acc == 0 || relation < 0 {
+		return
+	}
 	var list uintptr
-	if v.props.LabelledBy != nil {
-		for _, id := range *v.props.LabelledBy {
-			if label := w.view(id); label != nil && !label.deleted && label.widget != 0 {
-				list = gListAppend(list, label.widget)
+	if ids != nil {
+		for _, id := range *ids {
+			if target := w.view(id); target != nil && !target.deleted && target.widget != 0 {
+				list = gListAppend(list, target.widget)
 			}
 		}
 	}
 	if list == 0 {
-		gtkAccessibleResetRelation(v.widget, relation)
+		gtkAccessibleResetRelation(acc, relation)
 		return
 	}
 	var value gValue
 	gValueInit(&value, gtkAccessibleListGetType())
 	gValueTakeBoxed(&value, gtkAccessibleListNewFromList(list))
-	gtkAccessibleUpdateRelationValue(v.widget, 1, &relation, &value)
+	gtkAccessibleUpdateRelationValue(acc, 1, &relation, &value)
 	gValueUnset(&value)
 	gListFree(list)
+}
+
+func (w *window) setActiveDescendantRelation(acc uintptr, targetID driver.NodeID) {
+	relation := enumValue("relation", "active-descendant")
+	if acc == 0 || relation < 0 {
+		return
+	}
+	var targetWidget uintptr
+	if targetID != 0 {
+		if target := w.view(targetID); target != nil && !target.deleted && target.widget != 0 {
+			targetWidget = target.widget
+		}
+	}
+	if targetWidget == 0 {
+		gtkAccessibleResetRelation(acc, relation)
+		return
+	}
+	var value gValue
+	gValueInit(&value, gtkAccessibleGetType())
+	gValueSetObject(&value, targetWidget)
+	gtkAccessibleUpdateRelationValue(acc, 1, &relation, &value)
+	gValueUnset(&value)
+}
+
+func (w *window) updateActiveAndControlsRelations(v *view) {
+	if v.deleted || v.widget == 0 {
+		return
+	}
+	relControls := enumValue("relation", "controls")
+	w.setAccessibleListRelation(v.widget, relControls, v.props.Controls)
+	w.setActiveDescendantRelation(v.widget, v.props.ActiveDescendant)
+	if v.kind == driver.KindInput {
+		if editor := w.inputFocusWidget(v); editor != 0 && editor != v.widget {
+			w.setAccessibleListRelation(editor, relControls, v.props.Controls)
+			w.setActiveDescendantRelation(editor, v.props.ActiveDescendant)
+		}
+	}
+}
+
+func (w *window) clearEditorRelations(v *view) {
+	if v == nil || v.kind != driver.KindInput {
+		return
+	}
+	if editor := w.inputFocusWidget(v); editor != 0 && editor != v.widget {
+		if rel := enumValue("relation", "controls"); rel >= 0 {
+			gtkAccessibleResetRelation(editor, rel)
+		}
+		if rel := enumValue("relation", "active-descendant"); rel >= 0 {
+			gtkAccessibleResetRelation(editor, rel)
+		}
+	}
 }
 
 // accessChanged follows a change of what v tells assistive technology:

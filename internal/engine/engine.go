@@ -1263,6 +1263,10 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 				continue
 			}
 			s := surfaces[m.surface]
+			if s == nil && m.event.Kind == driver.EventDragSessionEnd {
+				// Drag sessions outlive the source surface if a drop closes the source window.
+				s = surfaces[0]
+			}
 			if s == nil {
 				if m.keyDown != nil {
 					req := m.keyDown

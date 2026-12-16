@@ -327,11 +327,15 @@ type listbox struct {
 	// highlighted is its value, which it follows when the items change.
 	highlighted *string
 	open        bool
+	openedSig   *core.Signal[bool]
 	// first and last are the rows in view, known once the list said.
 	first, last int
 	known       bool
 	reveal      int
 	list        *core.Ref
+	listboxRef  *core.Ref
+	rowRefs     map[int]*core.Ref
+	rowRefsRev  *core.Signal[int]
 	pointer     *core.Point
 	ahead       typeahead
 	// a11y is the item whose row takes the screen reader's focus.
@@ -344,7 +348,9 @@ type listbox struct {
 
 func newListbox(cx *core.Scope, items func() []SelectItem, searchable func() bool, query listQuery) *listbox {
 	lb := &listbox{cx: cx, items: items, searchable: searchable, query: query, own: core.NewSignal(cx, ""),
-		highlight: core.NewSignal(cx, -1), reveal: -1, list: new(core.Ref), a11y: core.NewSignal(cx, -1)}
+		highlight: core.NewSignal(cx, -1), openedSig: core.NewSignal(cx, false), reveal: -1,
+		list: new(core.Ref), listboxRef: new(core.Ref), rowRefs: make(map[int]*core.Ref), rowRefsRev: core.NewSignal(cx, 0),
+		a11y: core.NewSignal(cx, -1)}
 	for i := range lb.lit {
 		lb.lit[i] = core.NewSignal(cx, -1)
 	}
@@ -460,11 +466,46 @@ func (lb *listbox) page() int {
 	return max(lb.last+1-lb.first, 1)
 }
 
+func (lb *listbox) registerRow(item int, ref *core.Ref) {
+	if item < 0 || ref == nil {
+		return
+	}
+	lb.rowRefs[item] = ref
+	if lb.highlight.GetUntracked() == item {
+		lb.rowRefsRev.Set(lb.rowRefsRev.GetUntracked() + 1)
+	}
+}
+
+func (lb *listbox) unregisterRow(item int, ref *core.Ref) {
+	if item < 0 || lb.rowRefs[item] != ref {
+		return
+	}
+	delete(lb.rowRefs, item)
+	if lb.highlight.GetUntracked() == item {
+		lb.rowRefsRev.Set(lb.rowRefsRev.GetUntracked() + 1)
+	}
+}
+
+// activeDescendant returns the mounted option ref for the highlighted item, or
+// nil when the list is closed, nothing is highlighted, or the row is not mounted.
+func (lb *listbox) activeDescendant() *core.Ref {
+	if !lb.openedSig.Get() {
+		return nil
+	}
+	i := lb.highlight.Get()
+	if i < 0 {
+		return nil
+	}
+	lb.rowRefsRev.Get()
+	return lb.rowRefs[i]
+}
+
 // opened starts the query, the pointer and typeahead again and highlights
 // the item initial picks.
 func (lb *listbox) opened(initial func(s *listShown, items []SelectItem) int) {
 	lb.own.Set(lb.defaultQuery())
 	lb.open, lb.pointer, lb.known, lb.reveal = true, nil, false, -1
+	lb.openedSig.Set(true)
 	lb.a11y.Set(-1)
 	lb.ahead.clear()
 	lb.setHighlight(initial(lb.shown.GetUntracked(), lb.index.GetUntracked().items), true)
@@ -473,6 +514,7 @@ func (lb *listbox) opened(initial func(s *listShown, items []SelectItem) int) {
 // closed leaves the query at its default.
 func (lb *listbox) closed() {
 	lb.open = false
+	lb.openedSig.Set(false)
 	lb.own.Set(lb.defaultQuery())
 	lb.a11y.Set(-1)
 	lb.ahead.clear()
@@ -687,6 +729,7 @@ func (lb *listbox) content(onSheet, fit bool, p listParts, h listHooks) []core.N
 	if f := p.search; f != nil {
 		nodes = append(nodes, core.Show{When: lb.searchable, Then: func(*core.Scope) core.Node {
 			return drawnField(f.field, core.Input{Value: lb.queryNow, Placeholder: f.placeholder, PlaceholderFunc: f.placeholderFunc, Label: f.label, LabelFunc: f.labelFunc, Class: f.class, Style: f.style,
+				ActiveDescendantFunc: lb.activeDescendant, Controls: []*core.Ref{lb.listboxRef},
 				// Desktops type into it at once; a touch screen's keyboard
 				// comes when the user asks.
 				AutoFocus: !onSheet,
@@ -710,7 +753,7 @@ func (lb *listbox) content(onSheet, fit bool, p listParts, h listHooks) []core.N
 		ViewabilityConfig:     core.ViewabilityConfig{ItemVisiblePercentThreshold: listInView},
 		OnViewableItemsChange: lb.viewable}
 	listStyle := core.Style{FlexShrink: core.Shrink(1), MinHeight: core.Pt(0)}.Merge(p.list.Style)
-	nodes = append(nodes, core.Scroll{Role: core.RoleListbox, Label: p.listLabel, LabelFunc: p.listLabelFunc, Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: p.keyboardTaps},
+	nodes = append(nodes, core.Scroll{Ref: lb.listboxRef, Role: core.RoleListbox, Label: p.listLabel, LabelFunc: p.listLabelFunc, Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: p.keyboardTaps},
 		Class: p.list.Class, Style: listStyle, StyleFunc: p.list.Fn, Children: []core.Node{rows}})
 	if p.empty != nil {
 		nodes = append(nodes, core.Show{When: func() bool { return len(lb.shown.Get().rows) == 0 },
@@ -764,6 +807,26 @@ func (lb *listbox) itemRow(cx *core.Scope, row *core.Memo[listRow], p listParts,
 	highlighted := core.NewMemo(cx, func() bool { i := index(); return i >= 0 && lb.isHighlighted(i) })
 	selected := core.NewMemo(cx, func() bool { e := item.Get(); return e.Index >= 0 && h.selected(e.Value) })
 	me := new(core.Ref)
+	regItem := -1
+	var regKey any
+	cx.Effect(func() {
+		s := lb.shown.Get()
+		i := index()
+		var key any
+		if r := s.rowOf(i); r >= 0 && r < len(s.keys) {
+			key = s.keys[r]
+		}
+		cx.Untrack(func() {
+			if regItem != i || regKey != key {
+				lb.unregisterRow(regItem, me)
+				regItem, regKey = i, key
+				if i >= 0 {
+					lb.registerRow(i, me)
+				}
+			}
+		})
+	})
+	cx.Cleanup(func() { lb.unregisterRow(regItem, me) })
 	cx.Effect(func() {
 		if i := index(); i >= 0 && lb.a11y.Get() == i {
 			cx.Untrack(func() {

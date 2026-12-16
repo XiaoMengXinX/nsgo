@@ -3241,9 +3241,6 @@ func (d *Device) preparePipelineDesc(desc PipelineDesc) (driver.GPUPipelineDesc,
 		if ir == nil {
 			continue
 		}
-		if ir.RenderCallsRayQuery() {
-			return driver.GPUPipelineDesc{}, "", Error{Code: ErrUnsupported, Message: "ray queries run in compute pipelines only"}
-		}
 		if ir.UsesRayQuery() && !d.features.RayQuery {
 			return driver.GPUPipelineDesc{}, "", Error{Code: ErrUnsupported, Message: "ray queries are not supported on this device"}
 		}

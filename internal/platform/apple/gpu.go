@@ -170,6 +170,9 @@ const (
 	gpuBindFragmentTexture
 	gpuBindVertexSampler
 	gpuBindFragmentSampler
+	gpuBindVertexAccel
+	gpuBindFragmentAccel
+	gpuBindUseResource
 )
 
 type gpuBindOp struct {
@@ -177,6 +180,7 @@ type gpuBindOp struct {
 	obj    objc.ID
 	offset uint
 	slot   uint
+	stages uint // MTLRenderStages for gpuBindUseResource
 }
 
 type gpuBindGroupLayout struct {
@@ -2894,6 +2898,21 @@ func (r *gpuRender) bindGroup(ps *passState, group uint32, set driver.GPUCommand
 						r.encBind(e, gpuBindOp{kind: gpuBindFragmentSampler, obj: sm, slot: uint(s.Slot)})
 					}
 				}
+			case shaderir.BindingAccelerationStructure:
+				if a := r.accels[ge.entry.AccelerationStructure]; a != nil && a.object != 0 {
+					var stages uint
+					if bindV {
+						r.encBind(e, gpuBindOp{kind: gpuBindVertexAccel, obj: a.object, slot: uint(s.Slot)})
+						stages |= mtlRenderStageVertex
+					}
+					if bindF {
+						r.encBind(e, gpuBindOp{kind: gpuBindFragmentAccel, obj: a.object, slot: uint(s.Slot)})
+						stages |= mtlRenderStageFragment
+					}
+					for _, o := range a.instanced {
+						r.encBind(e, gpuBindOp{kind: gpuBindUseResource, obj: o, stages: stages})
+					}
+				}
 			}
 		}
 	}
@@ -2924,6 +2943,12 @@ func (r *gpuRender) encBind(e objc.ID, op gpuBindOp) {
 		Msg(e, selSetVertexSamplerStateAtIndex, uintptr(op.obj), uintptr(op.slot))
 	case gpuBindFragmentSampler:
 		Msg(e, selSetFragmentSamplerStateAtIndex, uintptr(op.obj), uintptr(op.slot))
+	case gpuBindVertexAccel:
+		Msg(e, selSetVertexAccelerationStructure, uintptr(op.obj), uintptr(op.slot))
+	case gpuBindFragmentAccel:
+		Msg(e, selSetFragmentAccelerationStructure, uintptr(op.obj), uintptr(op.slot))
+	case gpuBindUseResource:
+		Msg(e, selUseResourceUsageStages, uintptr(op.obj), uintptr(mtlResourceUsageRead), uintptr(op.stages))
 	}
 }
 

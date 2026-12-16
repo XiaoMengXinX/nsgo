@@ -10,6 +10,7 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/platform/imagedecode"
 	"github.com/nsgo-dev/nsgo/internal/platform/imageload"
+	"github.com/nsgo-dev/nsgo/internal/platform/vkgpu"
 )
 
 func loadImageBytes(ctx context.Context, src driver.ImageSource) ([]byte, error) {
@@ -36,6 +37,14 @@ func init() { driver.GPUHeadlessHost = headlessHost{} }
 type headlessHost struct{}
 
 func (headlessHost) NewGPUHeadless(cfg driver.GPUViewConfig, width, height int, emit func(*driver.GPUEvent)) (driver.GPUHeadless, error) {
+	// For compute-only 1x1 headless sessions without a depth buffer, prefer hardware
+	// Vulkan 1.2+ compute (and VK_KHR_ray_query / VK_KHR_acceleration_structure when
+	// present), falling back cleanly to WGL OpenGL 4.3+ and Direct3D 11 (#4695).
+	if width == 1 && height == 1 && cfg.DepthFormat == driver.GPUFormatUndefined {
+		if vk, err := vkgpu.NewHeadless(cfg, width, height, emit); err == nil {
+			return vk, nil
+		}
+	}
 	// Prefer hardware OpenGL 4.3+ Core via WGL so large WGSL compute kernels
 	// compile through the vendor's native compiler instead of Direct3D 11's FXC (#4738).
 	if r, err := newWGLRunner(cfg, width, height, emit, nil); err == nil {

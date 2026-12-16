@@ -737,6 +737,9 @@ type App struct {
 	heldButtons map[driver.MouseButton]heldMouseButton
 	// mouseClicks tracks per-button consecutive click counts for MouseDown / MouseUp.
 	mouseClicks map[driver.MouseButton]mouseClickState
+	// activeDrag holds the currently active headless desktop value drag session
+	// started by desktop.StartDrag (shared on the app owner across all surfaces).
+	activeDrag *ValueDrag
 	// gamepads is the per-app synthetic gamepad source for headless tests (gamepad.go).
 	gamepads *fakeGamepads
 	// screenCapture is the per-app fake screen capture backend for headless tests (screencapture.go).
@@ -1107,6 +1110,7 @@ func start(t testing.TB, view func(cx *core.Scope) core.Node, fn func(app *core.
 	// Idiom, Locale and the other options that set one part keep the rest as it would be without them.
 	if !a.envGiven {
 		env.CanRenderDrawings = canRenderDrawings()
+		env.CanStartDrag = true
 		env.HasWebView = true
 		env.HasIsolatedWebDataStore = true
 		env.WebViewCapabilities = driver.WebViewCapabilities{

@@ -3,11 +3,13 @@ package android.webkit;
 import android.content.Context;
 import android.os.Bundle;
 import android.view.ViewGroup;
+import java.util.HashMap;
 import java.util.Map;
 
 public class WebView extends ViewGroup {
     private final WebSettings settings = new WebSettings();
     public WebViewClient client;
+    public final Map<String, Object> jsInterfaces = new HashMap<>();
     public String currentUrl = "";
     public String currentTitle = "";
     public int historySize;
@@ -15,9 +17,14 @@ public class WebView extends ViewGroup {
     public boolean failSaveState;
     public boolean failRestoreState;
     public int loadUrlCalls;
+    public int reloadCalls;
     public int restoreStateCalls;
     public String lastLoadedUrl = "";
     public String lastLoadedHTML = "";
+    public Map<String, String> lastHeaders;
+    public String lastEvaluatedScript = "";
+    public boolean stopLoadingCalled;
+    public WebViewClient clientAtStopLoading;
 
     public WebView(Context context) {
         super(context);
@@ -27,9 +34,13 @@ public class WebView extends ViewGroup {
         return settings;
     }
 
-    public void addJavascriptInterface(Object object, String name) {}
+    public void addJavascriptInterface(Object object, String name) {
+        jsInterfaces.put(name, object);
+    }
 
-    public void removeJavascriptInterface(String name) {}
+    public void removeJavascriptInterface(String name) {
+        jsInterfaces.remove(name);
+    }
 
     public void setWebViewClient(WebViewClient client) {
         this.client = client;
@@ -39,7 +50,9 @@ public class WebView extends ViewGroup {
 
     public void setDownloadListener(DownloadListener listener) {}
 
-    public void evaluateJavascript(String script, ValueCallback<String> resultCallback) {}
+    public void evaluateJavascript(String script, ValueCallback<String> resultCallback) {
+        lastEvaluatedScript = script;
+    }
 
     public String getUrl() {
         return currentUrl;
@@ -97,17 +110,23 @@ public class WebView extends ViewGroup {
     public void loadUrl(String url, Map<String, String> additionalHttpHeaders) {
         loadUrlCalls++;
         lastLoadedUrl = url;
+        lastHeaders = additionalHttpHeaders != null ? new HashMap<>(additionalHttpHeaders) : null;
         currentUrl = url;
         historySize = Math.max(historySize, 1);
     }
 
-    public void reload() {}
+    public void reload() {
+        reloadCalls++;
+    }
 
     public void goBack() {}
 
     public void goForward() {}
 
-    public void stopLoading() {}
+    public void stopLoading() {
+        stopLoadingCalled = true;
+        clientAtStopLoading = client;
+    }
 
     public boolean destroyed;
 

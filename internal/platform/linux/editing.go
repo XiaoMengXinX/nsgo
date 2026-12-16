@@ -55,7 +55,12 @@ var (
 	gtkTextBufferSelectRange        func(uintptr, *textIter, *textIter)
 	gtkTextBufferInsert             func(uintptr, uintptr, *byte, int32)
 	gtkTextBufferInsertAtCursor     func(uintptr, *byte, int32)
+	gtkTextBufferDelete             func(uintptr, *textIter, *textIter)
 	gtkTextBufferDeleteSelection    func(uintptr, int32, int32) int32
+	gtkTextBufferBeginUserAction    func(uintptr)
+	gtkTextBufferEndUserAction      func(uintptr)
+	gtkTextBufferGetCanUndo         func(uintptr) int32
+	gtkTextBufferUndo               func(uintptr)
 	gtkTextBufferGetTagTable        func(uintptr) uintptr
 	gtkTextBufferApplyTag           func(uintptr, uintptr, *textIter, *textIter)
 	gtkTextBufferRemoveTag          func(uintptr, uintptr, *textIter, *textIter)
@@ -121,7 +126,12 @@ func bindEditing() {
 		{&gtkTextBufferSelectRange, "gtk_text_buffer_select_range"},
 		{&gtkTextBufferInsert, "gtk_text_buffer_insert"},
 		{&gtkTextBufferInsertAtCursor, "gtk_text_buffer_insert_at_cursor"},
+		{&gtkTextBufferDelete, "gtk_text_buffer_delete"},
 		{&gtkTextBufferDeleteSelection, "gtk_text_buffer_delete_selection"},
+		{&gtkTextBufferBeginUserAction, "gtk_text_buffer_begin_user_action"},
+		{&gtkTextBufferEndUserAction, "gtk_text_buffer_end_user_action"},
+		{&gtkTextBufferGetCanUndo, "gtk_text_buffer_get_can_undo"},
+		{&gtkTextBufferUndo, "gtk_text_buffer_undo"},
 		{&gtkTextBufferGetTagTable, "gtk_text_buffer_get_tag_table"},
 		{&gtkTextBufferApplyTag, "gtk_text_buffer_apply_tag"},
 		{&gtkTextBufferRemoveTag, "gtk_text_buffer_remove_tag"},
@@ -502,6 +512,9 @@ func (w *window) makeEditor(v *view, multiline bool) {
 	gtkWidgetInsertBefore(v.entry, v.widget, firstView)
 	w.entries[v.entry] = v
 	v.editorFocusable = w.inputFocusWidget(v) != 0
+	if v.props.ActiveDescendant != 0 || v.props.Controls != nil {
+		w.updateActiveAndControlsRelations(v)
+	}
 	if v.provider == 0 {
 		v.provider = gtkCssProviderNew()
 		gtkStyleContextAddForDisplay(gdkDisplayGetDefault(), v.provider, 800)
@@ -511,6 +524,7 @@ func (w *window) makeEditor(v *view, multiline bool) {
 
 // dropEditor unparents and releases v's editor.
 func (w *window) dropEditor(v *view) {
+	w.clearEditorRelations(v)
 	if w.focus == v {
 		w.focus = nil
 	}
@@ -750,6 +764,88 @@ func (w *window) selectRange(v *view, r driver.TextRange) {
 	}
 	v.setting = false
 	v.fs.SetSelection(driver.TextRange{Start: unitsOf(text, start), End: unitsOf(text, end)})
+}
+
+// insertText is ItemInsertText: replaces the current selection (or inserts at
+// a collapsed caret) with text as a native edit obeying single-line,
+// MaxLength, Readonly and Disabled rules, preserving GTK undo history and
+// reporting one EventChangeText without firing EventKeyPress or EventPaste.
+func (w *window) insertText(v *view, text string) {
+	if v.entry == 0 || v.input.Readonly || v.input.Disabled {
+		return
+	}
+	if v.preedit.Active() {
+		if v.textView != 0 {
+			v.preedit.BeginForceFinish()
+			gtkTextViewResetImContext(v.textView)
+		}
+		w.finishPreedit(v)
+	}
+	current := w.editorText(v)
+	sChar, eChar := w.selection(v)
+	sel := driver.TextRange{Start: unitsOf(current, sChar), End: unitsOf(current, eChar)}
+	edit, ok := driver.ApplyInsert(current, sel, text, v.input)
+	if !ok {
+		return
+	}
+	startChar := charsOf(current, edit.Start)
+	endChar := charsOf(current, edit.End)
+	caretChar := startChar + utf8.RuneCountInString(edit.Text)
+	v.setting = true
+	if v.buffer != 0 {
+		gtkTextBufferBeginUserAction(v.buffer)
+		var s, e textIter
+		gtkTextBufferGetIterAtOffset(v.buffer, &s, int32(startChar))
+		if startChar != endChar {
+			gtkTextBufferGetIterAtOffset(v.buffer, &e, int32(endChar))
+			gtkTextBufferDelete(v.buffer, &s, &e)
+		}
+		if edit.Text != "" {
+			gtkTextBufferInsert(v.buffer, uintptr(unsafe.Pointer(&s)), cstr(edit.Text), int32(len(edit.Text)))
+		}
+		gtkTextBufferSelectRange(v.buffer, &s, &s)
+		runtime.KeepAlive(&s)
+		runtime.KeepAlive(&e)
+		gtkTextBufferEndUserAction(v.buffer)
+	} else {
+		gtkEditableSelectRegion(v.entry, int32(startChar), int32(endChar))
+		if delegate := gtkEditableGetDelegate(v.entry); delegate != 0 {
+			if startChar != endChar {
+				gSignalEmitByName(delegate, cstr("backspace"))
+			}
+			if edit.Text != "" {
+				gSignalEmitByName(delegate, cstr("insert-at-cursor"), cstr(edit.Text))
+			}
+		} else {
+			if startChar != endChar {
+				gtkEditableDeleteSelection(v.entry)
+			}
+			if edit.Text != "" {
+				pos := int32(startChar)
+				gtkEditableInsertText(v.entry, cstr(edit.Text), int32(len(edit.Text)), uintptr(unsafe.Pointer(&pos)))
+			}
+		}
+		if sNow, eNow := w.selection(v); sNow != caretChar || eNow != caretChar {
+			gtkEditableSelectRegion(v.entry, int32(caretChar), int32(caretChar))
+		}
+	}
+	v.setting = false
+	after := w.editorText(v)
+	if v.buffer != 0 {
+		w.applyBufferStyle(v, after)
+		v.showHint(after)
+	}
+	if v.fs.Edited(after) {
+		v.preedit.Edited()
+	}
+	w.blinkCaret(v)
+	if v.fs.Events.Has(driver.EventSelectionChange) {
+		w.reportSelection(v)
+	} else {
+		sNow, eNow := w.selection(v)
+		v.fs.SetSelection(driver.TextRange{Start: unitsOf(after, sNow), End: unitsOf(after, eNow)})
+		w.caretMoved(v)
+	}
 }
 
 // reportSelection reports the user's selection in UTF-16 units.

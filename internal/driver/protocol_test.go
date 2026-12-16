@@ -201,6 +201,7 @@ func TestItemSpecsExhaustive(t *testing.T) {
 		"UpdatePreference": {NewUpdatePreferenceItem(&UpdatePreference{}), func(m MountItem) bool { return m.UpdatePreference() != nil }},
 		"Update":           {NewUpdateCheckItem(1, false, &UpdateRequest{}), func(m MountItem) bool { return m.Update() != nil }},
 		"RenderDrawing":    {NewRenderDrawingItem(1, &RenderDrawingRequest{}), func(m MountItem) bool { return m.RenderDrawing() != nil }},
+		"DragSession":      {MountItem{Kind: ItemStartDrag, Payload: &DragSessionConfig{SessionID: 1, Type: "app.tab"}}, func(m MountItem) bool { return m.DragSession() != nil && m.DragSession().SessionID == 1 }},
 	}
 
 	for _, name := range astAccessors {
@@ -372,6 +373,8 @@ func validSampleFor(k ItemKind) MountItem {
 		return MountItem{Kind: k, Count: 1, Payload: &SharedFile{Path: "/tmp/a"}}
 	case payloadQuickLookRequest:
 		return NewQuickLookItem(&QuickLookRequest{Paths: []string{"/tmp/a"}})
+	case payloadDragSessionConfig:
+		return MountItem{Kind: k, Payload: &DragSessionConfig{SessionID: 1, Type: "app.tab"}}
 	case payloadSystemGestureOptions:
 		return NewSystemGesturesItem(&SystemGestureOptions{})
 	case payloadShareRequest:

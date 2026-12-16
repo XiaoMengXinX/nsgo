@@ -1900,6 +1900,8 @@ func (s *softDrawScratch) resetPass() {
 	clear(s.colorTargets)
 	s.colorTargets = s.colorTargets[:0]
 	clear(s.bindVal)
+	clear(s.vLocals)
+	clear(s.fLocals)
 	clear(s.localStorage)
 	s.ctx = softDrawCtx{}
 	s.vertex.clearDrawRefs()
@@ -1970,6 +1972,7 @@ func (w *rasterWorker) prepare(base *softDrawCtx, workers, band, nb, nv, fLocalN
 func (w *rasterWorker) clearDrawRefs() {
 	clear(w.ctx.bindingCache)
 	clear(w.ctx.bindingCached)
+	clear(w.ctx.fragLocals)
 	clear(w.ctx.localStorage)
 	w.ctx.dev = nil
 	w.ctx.prog = nil
@@ -2288,6 +2291,7 @@ func (vc *vertexChunk) clearDrawRefs() {
 	for k := range workers {
 		w := &workers[k]
 		clear(w.ctx.bindingCache)
+		clear(w.ctx.vertLocals)
 		clear(w.ctx.localStorage)
 		w.ctx = softDrawCtx{vertLocals: w.ctx.vertLocals, bindingCache: w.ctx.bindingCache, bindingCached: w.ctx.bindingCached, callStack: w.ctx.callStack, localStorage: w.ctx.localStorage}
 	}

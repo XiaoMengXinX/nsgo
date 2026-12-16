@@ -55,7 +55,7 @@ targets:
     standard_views:
       roles_labels_hints:
         status: supported
-        notes: Maps roles/subroles, dynamic spokenLabel, accessibilityHelp (HelpText), LabelFor/LabelledBy title relations, and AccessibilityLevel (AXValue on AXHeading, AXDisclosureLevel on nested items); per-item set position remains partial (docs/roadmap.md).
+        notes: Maps roles/subroles, dynamic spokenLabel, accessibilityHelp (HelpText), LabelFor/LabelledBy title relations, AXLinkedUIElements (Controls), AXActiveElement (ActiveDescendant), and AccessibilityLevel (AXValue on AXHeading, AXDisclosureLevel on nested items); per-item set position remains partial (docs/roadmap.md).
       values_and_states:
         status: supported
         notes: Exposes numeric/range/text values, AXValueDescription, Disabled, Selected, Expanded, tri-state Checked, Busy, and AXInvalid with AXInvalidStatusChanged notifications.
@@ -67,7 +67,7 @@ targets:
         notes: Maps AXPress, AXIncrement, AXDecrement, AXCancel, and custom NSAccessibilityCustomAction items.
       live_regions_and_announcements:
         status: supported
-        notes: Posts NSAccessibilityAnnouncementRequestedNotification for ItemAnnounce and polite/assertive live-region updates.
+        notes: Posts NSAccessibilityAnnouncementRequestedNotification for ItemAnnounce, polite/assertive live-region updates, and active-descendant changes without moving keyboard focus.
     canvas_node:
       overall: supported
       focus_traversal: supported
@@ -90,6 +90,7 @@ targets:
         - internal/driver/canvas_node_test.go
         - internal/platform/macos/canvasnode_test.go
         - internal/platform/macos/access_test.go
+        - internal/platform/macos/active_descendant_test.go
         - internal/platform/macos/accessibility_env_test.go
         - core/canvas_node_accessibility_test.go
         - nsgotest/canvas_node_test.go
@@ -117,7 +118,7 @@ targets:
         notes: Maps accessibilityActivate, accessibilityIncrement, accessibilityDecrement, accessibilityPerformEscape, accessibilityPerformMagicTap, and UIAccessibilityCustomAction.
       live_regions_and_announcements:
         status: supported
-        notes: Posts UIAccessibilityAnnouncementNotification for ItemAnnounce and live-region label/text changes.
+        notes: Posts UIAccessibilityAnnouncementNotification for ItemAnnounce, live-region label/text changes, and active-descendant updates without moving keyboard focus; UIKit has no native controls or active-descendant relation API so Controls is a safe no-op.
     canvas_node:
       overall: supported
       focus_traversal: supported
@@ -166,7 +167,7 @@ targets:
         notes: Shares iOS UIAccessibility standard and custom actions.
       live_regions_and_announcements:
         status: supported
-        notes: Shares iOS UIAccessibilityAnnouncementNotification delivery for ItemAnnounce and live regions.
+        notes: Shares iOS UIAccessibilityAnnouncementNotification delivery for ItemAnnounce, live regions, and active-descendant updates; UIKit has no native controls relation API.
     canvas_node:
       overall: supported
       focus_traversal: supported
@@ -244,7 +245,7 @@ targets:
         notes: Maps click, long-click, scroll forward/backward, expand, collapse, set-progress, and stable-ID custom AccessibilityAction entries (no escape/magicTap on Android).
       live_regions_and_announcements:
         status: supported
-        notes: Maps native ACCESSIBILITY_LIVE_REGION_POLITE / ASSERTIVE and ItemAnnounce.
+        notes: Maps native ACCESSIBILITY_LIVE_REGION_POLITE / ASSERTIVE, ItemAnnounce, and active-descendant TalkBack announcements (negotiated via CAP_ACTIVE_DESCENDANT, awaiting the next classes.dex rebuild); Android AccessibilityNodeInfo has no native controls or active-descendant relation API.
     canvas_node:
       overall: supported
       focus_traversal: supported
@@ -269,6 +270,7 @@ targets:
         - internal/driver/canvas_node_test.go
         - internal/platform/android/canvasnode_protocol_test.go
         - internal/platform/android/canvaspart_test.go
+        - internal/platform/android/active_descendant_test.go
         - core/canvas_node_accessibility_test.go
         - nsgotest/canvas_node_test.go
         - nsgotest/a11y_contract_test.go
@@ -283,7 +285,7 @@ targets:
     standard_views:
       roles_labels_hints:
         status: supported
-        notes: Maps UIA control types, Name, HelpText, FullDescription, AutomationId, LabeledBy, HeadingLevel/Level, and PositionInSet/SizeOfSet (GridItem row pattern remains partial per docs/roadmap.md).
+        notes: Maps UIA control types, Name, HelpText, FullDescription, AutomationId, LabeledBy, ControllerFor (Controls), HeadingLevel/Level, and PositionInSet/SizeOfSet (GridItem row pattern remains partial per docs/roadmap.md).
       values_and_states:
         status: supported
         notes: Maps Value, RangeValue, Toggle (tri-state), ExpandCollapse, SelectionItem, IsEnabled, IsDataValidForForm, Busy, and property-changed notifications.
@@ -296,7 +298,7 @@ targets:
         fallback: Non-standard custom action names remain inspectable in nsgotest without failing UIA queries.
       live_regions_and_announcements:
         status: supported
-        notes: Sets UIA LiveSetting and raises LiveRegionChanged events; ItemAnnounce raises UIA notification events.
+        notes: Sets UIA LiveSetting and raises LiveRegionChanged events; ItemAnnounce and active-descendant changes raise UIA notification events (NotificationProcessing_MostRecent for active descendants) without moving keyboard focus.
     canvas_node:
       overall: partial
       focus_traversal: supported
@@ -319,6 +321,7 @@ targets:
         - internal/driver/canvas_node_test.go
         - internal/platform/windows/logic_test.go
         - internal/platform/windows/com_pinning_test.go
+        - internal/platform/windows/active_descendant_test.go
         - core/canvas_node_accessibility_test.go
         - nsgotest/canvas_node_test.go
         - nsgotest/a11y_contract_test.go
@@ -333,7 +336,7 @@ targets:
     standard_views:
       roles_labels_hints:
         status: partial
-        notes: Maps GTK 4 roles at widget creation, label, description (HelpText), TestID name, labelled-by, level, and row/set relations; GTK 4 has no Accessible grouping API (access.go).
+        notes: Maps GTK 4 roles at widget creation, label, description (HelpText), TestID name, labelled-by, controls, active-descendant, level, and row/set relations; GTK 4 has no Accessible grouping API (access.go).
       values_and_states:
         status: supported
         notes: Maps GtkAccessible properties/states (disabled, selected, checked/mixed, expanded, busy, invalid, multiselectable) and GtkAccessibleRange numeric values.
@@ -369,6 +372,7 @@ targets:
         - internal/driver/canvas_node_test.go
         - internal/platform/linux/canvasnode_logic_test.go
         - internal/platform/linux/access_native_test.go
+        - internal/platform/linux/active_descendant_native_test.go
         - core/canvas_node_accessibility_test.go
         - nsgotest/canvas_node_test.go
         - nsgotest/a11y_contract_test.go

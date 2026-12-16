@@ -380,28 +380,22 @@ func (s *Surface) DragFilesOut(selector string, op core.DragOperation) []string 
 	return s.open().DragFilesOut(selector, op)
 }
 
-// StartValueDrag delegates to App.StartValueDrag in this surface.
-func (s *Surface) StartValueDrag(selector string) *ValueDrag {
+// ActiveValueDrag delegates to App.ActiveValueDrag in this surface.
+func (s *Surface) ActiveValueDrag() *ValueDrag {
 	s.app.t.Helper()
-	return s.open().StartValueDrag(selector)
+	return s.open().ActiveValueDrag()
 }
 
-// DragValueTo delegates to App.DragValueTo in this surface.
-func (s *Surface) DragValueTo(fromSelector string, target *Surface, toSelector string) core.DragOperation {
+// ValueDrag delegates to App.ValueDrag in this surface.
+func (s *Surface) ValueDrag() *ValueDrag {
 	s.app.t.Helper()
-	return s.open().DragValueTo(fromSelector, target, toSelector)
+	return s.open().ValueDrag()
 }
 
 // DropValue delegates to App.DropValue in this surface.
-func (s *Surface) DropValue(selector string, value core.DragValue) {
+func (s *Surface) DropValue(selector string, valueType string, data []byte, actions ...core.DragActions) {
 	s.app.t.Helper()
-	s.open().DropValue(selector, value)
-}
-
-// DragValueOut delegates to App.DragValueOut in this surface.
-func (s *Surface) DragValueOut(selector string, op core.DragOperation) core.DragValue {
-	s.app.t.Helper()
-	return s.open().DragValueOut(selector, op)
+	s.open().DropValue(selector, valueType, data, actions...)
 }
 
 // AccessibilityAction delegates to App.AccessibilityAction in this surface.

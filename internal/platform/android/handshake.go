@@ -35,6 +35,8 @@ const (
 	featAppShortcuts uint64 = 1 << 8
 	// featVideoFrames marks a runtime that reads extVideoFrame and answers with msgVideoFrameReply; without it core.ExtractVideoFrame returns ErrVideoFrameUnsupported.
 	featVideoFrames uint64 = 1 << 9
+	// featInsertText marks a runtime that reads ITEM_INSERT_TEXT in mount batches (InputField.insertText).
+	featInsertText uint64 = 1 << 10
 
 	supportedProtocolFeatures uint64 = featExtendedMessages |
 		featBulkTransfer |
@@ -45,7 +47,8 @@ const (
 		featTextBatch |
 		featClipboard |
 		featAppShortcuts |
-		featVideoFrames
+		featVideoFrames |
+		featInsertText
 )
 
 // errIncompatibleProtocol wraps protocol version negotiation failures so callers
@@ -172,8 +175,8 @@ func negotiateHandshake(localVersion, localMinVersion uint32, localFeatures uint
 	negotiated := min(localVersion, req.ProtocolVersion)
 	features := localFeatures & req.Features
 	if negotiated < 2 {
-		// Legacy v1 protocol does not negotiate v2 multi-surface, checkpoint, text batch, clipboard, app shortcuts or video frame extensions.
-		features &^= featMultiSurface | featGenerationFencing | featProcessChannel | featNativeCheckpoint | featTextBatch | featClipboard | featAppShortcuts | featVideoFrames
+		// Legacy v1 protocol does not negotiate v2 multi-surface, checkpoint, text batch, clipboard, app shortcuts, video frame or insert-text extensions.
+		features &^= featMultiSurface | featGenerationFencing | featProcessChannel | featNativeCheckpoint | featTextBatch | featClipboard | featAppShortcuts | featVideoFrames | featInsertText
 	}
 	reply.Status = handshakeAccepted
 	reply.NegotiatedVersion = negotiated

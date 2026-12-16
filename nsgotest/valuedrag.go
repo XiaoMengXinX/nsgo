@@ -7,99 +7,160 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/driver"
 )
 
-// ValueDrag drives an in-progress desktop value drag across views and windows
-// in a headless test. Start one with App.StartValueDrag or
-// Surface.StartValueDrag, move it over candidate targets with MoveTo,
-// MoveToPoint or Leave, and finish with DropOn, DropAt or Cancel.
+// ValueDrag drives an active headless desktop value drag session started by
+// desktop.StartDrag across views and windows. Retrieve the active session with
+// App.ValueDrag or App.ActiveValueDrag (or Surface equivalents), move it over
+// targets with MoveTo, MoveToPoint or Leave, and finish with DropOn, DropAt,
+// DropOutside, Cancel or Fail.
 type ValueDrag struct {
 	source    *App
-	sourceID  core.NodeID
-	value     core.DragValue
-	allowMove bool
+	owner     *App
+	sessionID core.DragSessionID
+	typ       string
+	data      []byte
+	actions   core.DragActions
+	image     core.ImageSource
+	hotspot   core.Point
 	overApp   *App
 	overID    core.NodeID
+	overOp    core.DragOperation
 	lastLocal core.Point
 	lastPage  core.Point
 	ended     bool
 }
 
-// Value returns a copy of the DragValue payload carried by this drag.
-func (d *ValueDrag) Value() core.DragValue {
-	return core.DragValue{Type: d.value.Type, Data: bytes.Clone(d.value.Data)}
+// SessionID returns the in-process DragSessionID of this drag session.
+func (d *ValueDrag) SessionID() core.DragSessionID { return d.sessionID }
+
+// Type returns the dragged payload type (DragOptions.Type).
+func (d *ValueDrag) Type() string { return d.typ }
+
+// Data returns a copy of the dragged payload bytes (DragOptions.Data).
+func (d *ValueDrag) Data() []byte { return bytes.Clone(d.data) }
+
+// Actions returns the bitmask of offered operations (DragOptions.Actions).
+func (d *ValueDrag) Actions() core.DragActions { return d.actions }
+
+// Image returns the drag icon image source configured on DragOptions.
+func (d *ValueDrag) Image() core.ImageSource { return d.image }
+
+// Hotspot returns the drag icon hotspot configured on DragOptions.
+func (d *ValueDrag) Hotspot() core.Point { return d.hotspot }
+
+func (a *App) dragOwner() *App {
+	if a.owner != nil {
+		return a.owner
+	}
+	return a
 }
 
-// StartValueDrag starts a desktop value drag from the view selector matches,
-// or the nearest ancestor around it with Desktop.DragValue within the modal it
-// is in. It fails when that view offers no value (empty Type) or is disabled,
-// or when none matches.
-func (a *App) StartValueDrag(selector string) *ValueDrag {
-	a.t.Helper()
-	a.step("startValueDrag(%s)", selector)
-	if a.target != nil {
-		a.t.Skipf("nsgotest: the test reports what a platform would (%s): it runs headless only", a.stepName)
+func (a *App) startDragSession(cfg *driver.DragSessionConfig) {
+	if cfg == nil || cfg.SessionID == 0 {
+		return
 	}
-	v := a.pick(selector, "view dragging a value", func(m *View) (*View, bool) {
-		for p := m; p != nil; p = p.Parent {
-			if p.Props.DragValue != nil && p.Props.DragValue.Type != "" {
-				return p, !p.disabled(nil)
-			}
-			if p.Kind == KindModal {
-				break
-			}
-		}
-		return nil, false
-	})
-	val := core.DragValue{
-		Type: v.Props.DragValue.Type,
-		Data: bytes.Clone(v.Props.DragValue.Data),
-	}
-	return &ValueDrag{
+	owner := a.dragOwner()
+	// Silently clear held mouse buttons without synthesizing EventMouseUp(Clicks==0),
+	// matching Linux GdkDrag and macOS NSDraggingSession handoff behavior.
+	clear(a.heldButtons)
+	owner.activeDrag = &ValueDrag{
 		source:    a,
-		sourceID:  v.ID,
-		value:     val,
-		allowMove: v.Props.DragValueMove,
+		owner:     owner,
+		sessionID: core.DragSessionID(cfg.SessionID),
+		typ:       cfg.Type,
+		data:      bytes.Clone(cfg.Data),
+		actions:   core.DragActions(driver.EffectiveDragActions(cfg.Actions)),
+		image:     cfg.Image,
+		hotspot:   cfg.Hotspot,
 	}
 }
 
-// DragValueTo drags a value from fromSelector onto toSelector in target (or
-// this surface when target is nil), delivering enter, drop, leave and source
-// end events, and returns the DragOperation reported to the source.
-func (a *App) DragValueTo(fromSelector string, target *Surface, toSelector string) core.DragOperation {
-	a.t.Helper()
-	return a.StartValueDrag(fromSelector).DropOn(target, toSelector)
+func (a *App) cancelDragSession(cfg *driver.DragSessionConfig) {
+	if cfg == nil || cfg.SessionID == 0 {
+		return
+	}
+	owner := a.dragOwner()
+	d := owner.activeDrag
+	if d == nil || d.ended || uint64(d.sessionID) != cfg.SessionID {
+		return
+	}
+	d.leaveCurrent()
+	d.ended = true
+	owner.activeDrag = nil
+	// Post asynchronously because ItemCancelDrag arrived during commit/apply.
+	endEv := driver.Event{
+		Kind: driver.EventDragSessionEnd,
+		Data: &driver.DragSessionEnd{
+			SessionID: uint64(d.sessionID),
+			Operation: driver.DragOperationNone,
+			Reason:    driver.DragEndCancelled,
+		},
+	}
+	switch {
+	case d.source.tree != nil && !d.source.tree.Closed():
+		d.source.post(endEv)
+	case d.owner.tree != nil && !d.owner.tree.Closed():
+		d.owner.post(endEv)
+	}
 }
 
-// DropValue drops value directly on the view selector matches (or the nearest
-// enabled ancestor accepting value.Type within its modal), delivering enter,
-// drop and leave events. It fails when value.Type is empty or no enabled
-// accepting view matches.
-func (a *App) DropValue(selector string, value core.DragValue) {
+// ActiveValueDrag returns the currently active headless desktop value drag
+// session started by desktop.StartDrag, or nil when none is active.
+func (a *App) ActiveValueDrag() *ValueDrag {
+	a.t.Helper()
+	if a.target != nil {
+		a.t.Skipf("nsgotest: ActiveValueDrag models headless desktop drag sessions")
+	}
+	d := a.dragOwner().activeDrag
+	if d == nil || d.ended {
+		return nil
+	}
+	return d
+}
+
+// ValueDrag returns the currently active headless desktop value drag session
+// started by desktop.StartDrag, failing the test if none is active.
+func (a *App) ValueDrag() *ValueDrag {
+	a.t.Helper()
+	d := a.ActiveValueDrag()
+	if d == nil {
+		a.t.Fatalf("nsgotest: no active desktop value drag session (call desktop.StartDrag first)")
+	}
+	return d
+}
+
+// DropValue simulates a cross-process desktop value drop (SessionID 0) directly
+// onto the view selector matches (or the nearest enabled ancestor accepting
+// valueType and offered actions within its modal), delivering enter, drop and
+// leave events. Optional actions defaults to core.DragActionCopy.
+func (a *App) DropValue(selector string, valueType string, data []byte, actions ...core.DragActions) {
 	a.t.Helper()
 	a.step("dropValue(%s)", selector)
 	if a.target != nil {
 		a.t.Skipf("nsgotest: the test reports what a platform would (%s): it runs headless only", a.stepName)
 	}
-	if value.Type == "" {
-		a.t.Fatalf("nsgotest: DropValue requires a non-empty DragValue.Type")
+	if valueType == "" {
+		a.t.Fatalf("nsgotest: DropValue requires a non-empty valueType")
 	}
+	var offered core.DragActions
+	if len(actions) > 0 {
+		offered = actions[0]
+	}
+	offeredDriver := driver.EffectiveDragActions(driver.DragActions(offered))
+	var negotiated driver.DragActions
 	v := a.pick(selector, "view hearing value drops", func(m *View) (*View, bool) {
-		return matchValueDropAncestor(m, value.Type)
+		target, act, enabled := matchValueDropAncestor(m, valueType, core.DragActions(offeredDriver))
+		if target != nil && enabled {
+			negotiated = act
+		}
+		return target, enabled
 	})
+	op := driver.DragActionOperation(negotiated)
 	local, page := v.center()
-	a.dispatch(driver.Event{Kind: driver.EventValueDragEnter, ID: v.ID, Text: value.Type, Point: local, Page: page})
-	a.dispatch(driver.Event{Kind: driver.EventValueDrop, ID: v.ID, Text: value.Type, Data: bytes.Clone(value.Data), Point: local, Page: page})
-	a.dispatch(driver.Event{Kind: driver.EventValueDragLeave, ID: v.ID, Text: value.Type, Point: local, Page: page})
-}
-
-// DragValueOut drags a value out from the view selector matches, returning the
-// offered DragValue and ending the drag with op on OnDragValueEnd. It fails
-// when that view offers no value or is disabled, or when none matches.
-func (a *App) DragValueOut(selector string, op core.DragOperation) core.DragValue {
-	a.t.Helper()
-	d := a.StartValueDrag(selector)
-	val := d.Value()
-	d.finish(op)
-	return val
+	enterPayload := &driver.ValueDragPayload{Actions: offeredDriver, Operation: op}
+	dropPayload := &driver.ValueDragPayload{Data: bytes.Clone(data), Actions: offeredDriver, Operation: op}
+	a.dispatch(driver.Event{Kind: driver.EventValueDragEnter, ID: v.ID, Text: valueType, Data: enterPayload, Point: local, Page: page})
+	a.dispatch(driver.Event{Kind: driver.EventValueDrop, ID: v.ID, Text: valueType, Data: dropPayload, Point: local, Page: page})
+	a.dispatch(driver.Event{Kind: driver.EventValueDragLeave, ID: v.ID, Text: valueType, Data: enterPayload, Point: local, Page: page})
 }
 
 // MoveTo moves the drag to the center of the view selector matches in target
@@ -138,11 +199,11 @@ func (d *ValueDrag) Leave() {
 
 // DropOn moves the drag to the center of selector in target (or the source's
 // surface when target is nil) and drops it there. If an enabled view accepting
-// the value's Type is reached, it delivers OnValueDrop and OnValueDragLeave to
-// that target and OnDragValueEnd (DragMoved when DragValueMove is set, else
-// DragCopied) to the source. Otherwise it cancels the drag and reports
-// DragCancelled to the source.
-func (d *ValueDrag) DropOn(target *Surface, selector string) core.DragOperation {
+// the payload's Type and offered Actions is reached, it delivers OnValueDrop
+// and OnValueDragLeave to that target and ends the session with the negotiated
+// operation and core.DragEndCompleted. Otherwise it leaves any hovered target
+// and ends the session with core.DragCancelled and core.DragEndNoTarget.
+func (d *ValueDrag) DropOn(target *Surface, selector string) core.DragResult {
 	d.source.t.Helper()
 	d.ensureActive("DropOn")
 	dstApp := d.surfaceApp(target)
@@ -154,7 +215,7 @@ func (d *ValueDrag) DropOn(target *Surface, selector string) core.DragOperation 
 
 // DropAt drops the drag at local coordinates inside the view selector matches
 // in target (or the source's surface when target is nil).
-func (d *ValueDrag) DropAt(target *Surface, selector string, local core.Point) core.DragOperation {
+func (d *ValueDrag) DropAt(target *Surface, selector string, local core.Point) core.DragResult {
 	d.source.t.Helper()
 	d.ensureActive("DropAt")
 	dstApp := d.surfaceApp(target)
@@ -164,20 +225,40 @@ func (d *ValueDrag) DropAt(target *Surface, selector string, local core.Point) c
 	return d.dropAt(dstApp, matched, local, page)
 }
 
-// Cancel leaves any hovered target view and ends the drag on the source with
-// core.DragCancelled.
-func (d *ValueDrag) Cancel() {
+// DropOutside releases the drag where no target accepts it, leaving any hovered
+// target and ending the session with core.DragCancelled and core.DragEndNoTarget.
+func (d *ValueDrag) DropOutside() core.DragResult {
+	d.source.t.Helper()
+	d.ensureActive("DropOutside")
+	d.source.step("valueDrag.dropOutside()")
+	d.leaveCurrent()
+	return d.finish(core.DragCancelled, core.DragEndNoTarget)
+}
+
+// Cancel simulates user cancellation (such as Escape), leaving any hovered
+// target and ending the session with core.DragCancelled and core.DragEndCancelled.
+func (d *ValueDrag) Cancel() core.DragResult {
 	d.source.t.Helper()
 	d.ensureActive("Cancel")
 	d.source.step("valueDrag.cancel()")
 	d.leaveCurrent()
-	d.finish(core.DragCancelled)
+	return d.finish(core.DragCancelled, core.DragEndCancelled)
+}
+
+// Fail simulates a platform drag error, leaving any hovered target and ending
+// the session with core.DragCancelled and core.DragEndFailed.
+func (d *ValueDrag) Fail() core.DragResult {
+	d.source.t.Helper()
+	d.ensureActive("Fail")
+	d.source.step("valueDrag.fail()")
+	d.leaveCurrent()
+	return d.finish(core.DragCancelled, core.DragEndFailed)
 }
 
 func (d *ValueDrag) ensureActive(method string) {
 	d.source.t.Helper()
 	if d.ended {
-		d.source.t.Fatalf("nsgotest: ValueDrag.%s called after drag already ended", method)
+		d.source.t.Fatalf("nsgotest: ValueDrag.%s called after drag session already ended", method)
 	}
 }
 
@@ -203,19 +284,19 @@ func (d *ValueDrag) findExact(dstApp *App, selector string) *View {
 }
 
 // matchValueDropAncestor walks upward from m within its modal scope and
-// returns the innermost view that matches valueType, along with whether it is
-// enabled.
-func matchValueDropAncestor(m *View, valueType string) (*View, bool) {
+// returns the innermost view that matches valueType and offered actions, along
+// with its negotiated single action and whether it is enabled.
+func matchValueDropAncestor(m *View, valueType string, offered core.DragActions) (*View, driver.DragActions, bool) {
 	for p := m; p != nil; p = p.Parent {
 		dp := p.Props.driverProps()
-		if driver.MatchesValueDropType(&dp, valueType) {
-			return p, !p.disabled(nil)
+		if act, ok := driver.MatchesValueDrop(&dp, valueType, driver.DragActions(offered)); ok {
+			return p, act, !p.disabled(nil)
 		}
 		if p.Kind == KindModal {
 			break
 		}
 	}
-	return nil, false
+	return nil, 0, false
 }
 
 // topModalView returns the newest visible modal on dstApp, or nil if none.
@@ -242,32 +323,48 @@ func topModalView(dstApp *App) *View {
 }
 
 // resolveDropTarget finds the accepting enabled target ancestor of matched,
-// respecting the topmost modal on dstApp, and returns the local coordinates
-// inside that target.
-func (d *ValueDrag) resolveDropTarget(dstApp *App, matched *View, page core.Point) (*View, core.Point) {
+// respecting the topmost modal on dstApp, and returns the negotiated single
+// action and local coordinates inside that target.
+func (d *ValueDrag) resolveDropTarget(dstApp *App, matched *View, page core.Point) (*View, driver.DragActions, core.Point) {
 	if modal := topModalView(dstApp); modal != nil && !matched.within(modal) {
-		return nil, core.Point{}
+		return nil, 0, core.Point{}
 	}
-	target, enabled := matchValueDropAncestor(matched, d.value.Type)
-	if target == nil || !enabled {
-		return nil, core.Point{}
+	target, act, enabled := matchValueDropAncestor(matched, d.typ, d.actions)
+	if target == nil || !enabled || act == 0 {
+		return nil, 0, core.Point{}
 	}
-	return target, target.localPoint(page)
+	return target, act, target.localPoint(page)
+}
+
+func (d *ValueDrag) payload(op int, includeData bool) *driver.ValueDragPayload {
+	var data []byte
+	if includeData && len(d.data) > 0 {
+		data = bytes.Clone(d.data)
+	}
+	return &driver.ValueDragPayload{
+		SessionID: uint64(d.sessionID),
+		Data:      data,
+		Actions:   driver.DragActions(d.actions),
+		Operation: op,
+	}
 }
 
 func (d *ValueDrag) moveAt(dstApp *App, matched *View, _ core.Point, page core.Point) {
-	target, targetLocal := d.resolveDropTarget(dstApp, matched, page)
+	target, act, targetLocal := d.resolveDropTarget(dstApp, matched, page)
 	if target == nil {
 		d.leaveCurrent()
 		return
 	}
+	op := driver.DragActionOperation(act)
 	if d.overApp == dstApp && d.overID == target.ID {
+		d.overOp = core.DragOperation(op)
 		d.lastLocal = targetLocal
 		d.lastPage = page
 		dstApp.dispatch(driver.Event{
 			Kind:  driver.EventValueDragMove,
 			ID:    target.ID,
-			Text:  d.value.Type,
+			Text:  d.typ,
+			Data:  d.payload(op, true),
 			Point: targetLocal,
 			Page:  page,
 		})
@@ -276,56 +373,56 @@ func (d *ValueDrag) moveAt(dstApp *App, matched *View, _ core.Point, page core.P
 	d.leaveCurrent()
 	d.overApp = dstApp
 	d.overID = target.ID
+	d.overOp = core.DragOperation(op)
 	d.lastLocal = targetLocal
 	d.lastPage = page
 	dstApp.dispatch(driver.Event{
 		Kind:  driver.EventValueDragEnter,
 		ID:    target.ID,
-		Text:  d.value.Type,
+		Text:  d.typ,
+		Data:  d.payload(op, true),
 		Point: targetLocal,
 		Page:  page,
 	})
 }
 
-func (d *ValueDrag) dropAt(dstApp *App, matched *View, _ core.Point, page core.Point) core.DragOperation {
-	target, targetLocal := d.resolveDropTarget(dstApp, matched, page)
+func (d *ValueDrag) dropAt(dstApp *App, matched *View, _ core.Point, page core.Point) core.DragResult {
+	target, act, targetLocal := d.resolveDropTarget(dstApp, matched, page)
 	if target == nil {
 		d.leaveCurrent()
-		d.finish(core.DragCancelled)
-		return core.DragCancelled
+		return d.finish(core.DragCancelled, core.DragEndNoTarget)
 	}
+	op := driver.DragActionOperation(act)
 	if d.overApp != dstApp || d.overID != target.ID {
 		d.leaveCurrent()
 		d.overApp = dstApp
 		d.overID = target.ID
+		d.overOp = core.DragOperation(op)
 		d.lastLocal = targetLocal
 		d.lastPage = page
 		dstApp.dispatch(driver.Event{
 			Kind:  driver.EventValueDragEnter,
 			ID:    target.ID,
-			Text:  d.value.Type,
+			Text:  d.typ,
+			Data:  d.payload(op, true),
 			Point: targetLocal,
 			Page:  page,
 		})
 	} else {
+		d.overOp = core.DragOperation(op)
 		d.lastLocal = targetLocal
 		d.lastPage = page
 	}
 	dstApp.dispatch(driver.Event{
 		Kind:  driver.EventValueDrop,
 		ID:    target.ID,
-		Text:  d.value.Type,
-		Data:  bytes.Clone(d.value.Data),
+		Text:  d.typ,
+		Data:  d.payload(op, true),
 		Point: targetLocal,
 		Page:  page,
 	})
 	d.leaveCurrent()
-	op := core.DragCopied
-	if d.allowMove {
-		op = core.DragMoved
-	}
-	d.finish(op)
-	return op
+	return d.finish(core.DragOperation(op), core.DragEndCompleted)
 }
 
 func (d *ValueDrag) leaveCurrent() {
@@ -333,29 +430,42 @@ func (d *ValueDrag) leaveCurrent() {
 		return
 	}
 	app, id := d.overApp, d.overID
-	local, page := d.lastLocal, d.lastPage
-	d.overApp, d.overID = nil, 0
+	local, page, op := d.lastLocal, d.lastPage, d.overOp
+	d.overApp, d.overID, d.overOp = nil, 0, core.DragCancelled
 	if app.tree != nil && !app.tree.Closed() {
 		app.dispatch(driver.Event{
 			Kind:  driver.EventValueDragLeave,
 			ID:    id,
-			Text:  d.value.Type,
+			Text:  d.typ,
+			Data:  d.payload(int(op), false),
 			Point: local,
 			Page:  page,
 		})
 	}
 }
 
-func (d *ValueDrag) finish(op core.DragOperation) {
+func (d *ValueDrag) finish(op core.DragOperation, reason core.DragEndReason) core.DragResult {
+	res := core.DragResult{Operation: op, Reason: reason}
 	if d.ended {
-		return
+		return res
 	}
 	d.ended = true
-	if d.source.tree != nil && !d.source.tree.Closed() {
-		d.source.dispatch(driver.Event{
-			Kind:  driver.EventDragValueEnd,
-			ID:    d.sourceID,
-			Index: int(op),
-		})
+	if d.owner.activeDrag == d {
+		d.owner.activeDrag = nil
 	}
+	endEv := driver.Event{
+		Kind: driver.EventDragSessionEnd,
+		Data: &driver.DragSessionEnd{
+			SessionID: uint64(d.sessionID),
+			Operation: int(op),
+			Reason:    driver.DragEndReason(reason),
+		},
+	}
+	switch {
+	case d.source.tree != nil && !d.source.tree.Closed():
+		d.source.dispatch(endEv)
+	case d.owner.tree != nil && !d.owner.tree.Closed():
+		d.owner.dispatch(endEv)
+	}
+	return res
 }

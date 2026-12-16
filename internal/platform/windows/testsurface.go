@@ -312,7 +312,9 @@ func (t *testSurface) mouseButtonStep(at driver.Point, button driver.MouseButton
 func (t *testSurface) BlurWindow() error {
 	t.onMain(func() {
 		t.w.releaseKeys()
-		t.w.releaseMouseButtons()
+		if !hasActiveWinValueDrag() {
+			t.w.releaseMouseButtons()
+		}
 	})
 	return nil
 }

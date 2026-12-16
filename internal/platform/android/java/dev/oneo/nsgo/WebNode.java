@@ -117,11 +117,17 @@ final class WebNode {
         }
     }
 
-    /** The WebView, which a new one replaces when its renderer process is gone. UI thread. */
-    WebView view;
+    /** The WebView, which a new one replaces when its renderer process is gone. UI thread writes; volatile for background shouldInterceptRequest checks. */
+    volatile WebView view;
     private final Reporter reporter;
     /** Whether the view loaded its page again after its renderer process was gone, and that page has not finished loading since, as driver.WebRecovery. */
     private boolean recovering;
+    /** Whether the renderer process ended and no new load has started in the replacement WebView yet. */
+    private boolean terminated;
+    /** The last shown URL before renderer termination, so explicit Reload after double termination knows what to load into the fresh WebView. */
+    private String lastUrl = "";
+    /** Incremented on renderer termination and destroy so queued callbacks from an earlier WebView are ignored. */
+    private volatile int generation;
     /** The source load loaded last, the config's or Ref.Load's. */
     private String loadedSrc = "", loadedHTML = "", loadedBaseURL = "";
     /** The current page's bridge; read on the binder thread pages post from. */
@@ -189,6 +195,12 @@ final class WebNode {
     @SuppressWarnings("deprecation")
     private void gone(WebView dead, boolean crashed) {
         String shown = Objects.toString(dead.getUrl(), "");
+        if (shown.isEmpty()) {
+            shown = lastUrl;
+        } else {
+            lastUrl = shown;
+        }
+        String reportUrl = !shown.isEmpty() ? shown : (!loadedSrc.isEmpty() ? loadedSrc : loadedBaseURL);
         WebView fresh = makeView();
         WebSettings was = dead.getSettings(), now = fresh.getSettings();
         now.setCacheMode(was.getCacheMode());
@@ -202,6 +214,8 @@ final class WebNode {
         if (Build.VERSION.SDK_INT >= 29 && Build.VERSION.SDK_INT < 33) now.setForceDark(was.getForceDark());
         fresh.setVerticalScrollBarEnabled(!noScroll);
         fresh.setHorizontalScrollBarEnabled(!noScroll);
+        terminated = true;
+        generation++;
         page = null;
         for (BlobAnswer waiting : new java.util.ArrayList<>(blobs.values())) {
             waiting.answer(null, "", "", "The page's renderer process is gone.");
@@ -217,19 +231,30 @@ final class WebNode {
         }
         view = fresh;
         dead.setWebViewClient(new WebViewClient());
+        dead.setWebChromeClient(null);
+        dead.setDownloadListener(null);
+        dead.setOnTouchListener(null);
         dead.removeJavascriptInterface(INTERFACE);
         dead.removeJavascriptInterface(BLOBS);
         dead.destroy();
-        reporter.error(crashed ? "crashed" : "killed", new Navigation(shown, "", false, false, false), GONE_DOMAIN, crashed ? 1 : 0);
+        reporter.error(crashed ? "crashed" : "killed", new Navigation(reportUrl, "", false, false, false), GONE_DOMAIN, crashed ? 1 : 0);
         if (recovering || destroyed) return;
         recovering = true;
+        reloadShown(shown);
+    }
+
+    /** Loads shown (or the app's own source when shown is empty or belongs to it) into the active WebView. */
+    private void reloadShown(String shown) {
+        terminated = false;
+        String target = shown != null ? shown : "";
         // The app's own source, its HTML above all, loads as the app loaded it; a page it went to loads by its URL.
-        boolean own = shown.isEmpty() || shown.equals(loadedSrc) && loadedHTML.isEmpty()
-                || !loadedHTML.isEmpty() && (shown.equals(loadedBaseURL) || shown.startsWith("data:") || shown.equals("about:blank"));
+        boolean own = target.isEmpty() || target.equals(loadedSrc) && loadedHTML.isEmpty()
+                || !loadedHTML.isEmpty() && (target.equals(loadedBaseURL) || target.startsWith("data:") || target.equals("about:blank"));
         if (own) {
-            load(loadedSrc, loadedHTML, loadedBaseURL);
+            loadInternal(loadedSrc, loadedHTML, loadedBaseURL);
         } else {
-            view.loadUrl(shown);
+            lastUrl = target;
+            view.loadUrl(target);
         }
     }
 
@@ -265,9 +290,12 @@ final class WebNode {
         @JavascriptInterface
         public void post(String token, String data) {
             Page current = page;
+            int gen = generation;
             if (current == null || !current.token.equals(token)) return;
             ui.post(() -> {
-                if (!destroyed) reporter.message(data != null ? data : "", current.url);
+                if (!destroyed && generation == gen && page == current) {
+                    reporter.message(data != null ? data : "", current.url);
+                }
             });
         }
     }
@@ -348,12 +376,14 @@ final class WebNode {
         /** Refuses, with a 403 and no body, a subresource driver.WebConfig.Subresources does not allow. WebView asks here on a thread of its own for every request but data: and blob: URLs and WebSockets, which it loads whatever the policy says. */
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView web, WebResourceRequest request) {
+            if (destroyed || web != view) return null;
             if (request.isForMainFrame() || subresourceAllowed(request.getUrl().toString())) return null;
             return new WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", new HashMap<>(), new java.io.ByteArrayInputStream(new byte[0]));
         }
 
         @Override
         public boolean shouldOverrideUrlLoading(WebView web, WebResourceRequest request) {
+            if (destroyed || web != view) return true;
             // WebView does not ask here about the app's own loads (loadUrl, loadDataWithBaseURL), so every navigation here is the page's, a redirect of the app's included.
             if (!request.isForMainFrame()) return false;
             String url = request.getUrl().toString();
@@ -365,10 +395,13 @@ final class WebNode {
 
         @Override
         public void onPageStarted(WebView web, String url, Bitmap favicon) {
+            if (destroyed || web != view) return;
+            terminated = false;
             media.leave();
             // android.webkit cannot run a script at document start: only androidx's WebViewCompat.addDocumentStartJavaScript can, which the runtime does without. The bridge, then the app's script before content, run as the page starts instead, so a page's earliest scripts may run before them.
             // This runs after the page at url committed, and evaluateJavascript reaches the page committed last. The view shows url, or for HTML loadDataWithBaseURL loaded, whose commit is a data: URL, the history URL. Showing another URL, it has committed another page since, whose own start comes next, or the app started a load of the URL it shows, which the page here would report until it commits: so then no page gets a bridge.
             String shown = web.getUrl();
+            if (shown != null && !shown.isEmpty()) lastUrl = shown;
             boolean current = shown != null && (shown.equals(url) || url.startsWith("data:") && !shown.startsWith("data:"));
             page = current ? new Page(UUID.randomUUID().toString(), shown) : null;
             if (current) web.evaluateJavascript(bridge(page.token), null);
@@ -384,6 +417,7 @@ final class WebNode {
 
         @Override
         public void onPageFinished(WebView web, String url) {
+            if (destroyed || web != view || terminated) return;
             recovering = false;
             if (!injected.isEmpty()) web.evaluateJavascript(injected, null);
             state(Protocol.EVENT_LOAD, url, false);
@@ -391,6 +425,7 @@ final class WebNode {
 
         @Override
         public void onReceivedError(WebView web, WebResourceRequest request, WebResourceError error) {
+            if (destroyed || web != view || terminated) return;
             if (request == null || !request.isForMainFrame()) return;
             String url = request.getUrl() != null ? request.getUrl().toString() : "";
             Navigation nav = new Navigation(url, "", false, false, false);
@@ -413,7 +448,7 @@ final class WebNode {
     /** Starts a page download into the app-owned directory. UI thread, where android.webkit calls DownloadListener. */
     private void download(String url, String userAgent, String contentDisposition, String mimetype,
             long contentLength) {
-        if (downloadDir.isEmpty() || destroyed) return;
+        if (downloadDir.isEmpty() || destroyed || terminated) return;
         String id = Long.toString(System.currentTimeMillis(), 36) + "-"
                 + Long.toString(DOWNLOAD_SERIAL.incrementAndGet(), 36);
         String scheme = WebDownload.schemeOf(url);
@@ -435,8 +470,11 @@ final class WebNode {
                     return;
                 }
                 // The name the page gave the link, which android.webkit leaves out.
+                int gen = generation;
                 view.evaluateJavascript("(window.__nsgoDownloadNames && window.__nsgoDownloadNames.get("
-                        + JSONObject.quote(url) + ")) || ''", name -> saveData(id, url, unquote(name), mimetype));
+                        + JSONObject.quote(url) + ")) || ''", name -> {
+                    if (generation == gen && !terminated) saveData(id, url, unquote(name), mimetype);
+                });
                 return;
             case "blob":
                 if (!scripts) {
@@ -734,11 +772,20 @@ final class WebNode {
         }
     }
 
-    /** Loads a source, the config's or Ref.Load's, which leaves the config's alone. */
+    /** Loads a source, the config's or Ref.Load's, which leaves the config's alone and resets the renderer-recovery guard. */
     private void load(String src, String html, String baseURL) {
+        recovering = false;
+        terminated = false;
+        lastUrl = "";
+        loadInternal(src, html, baseURL);
+    }
+
+    /** Loads a source into the current WebView without resetting recovering, so auto-reload after termination keeps its loop guard. */
+    private void loadInternal(String src, String html, String baseURL) {
         loadedSrc = src;
         loadedHTML = html;
         loadedBaseURL = baseURL;
+        terminated = false;
         media.leave();
         // Apps load their own files; pages from elsewhere may not.
         WebSettings settings = view.getSettings();
@@ -753,10 +800,20 @@ final class WebNode {
         }
     }
 
+    /** Reloads the current page, falling back to reloadShown when a replacement WebView has no URL yet after renderer termination. */
+    private void reload() {
+        String current = Objects.toString(view.getUrl(), "");
+        if (terminated || current.isEmpty()) {
+            reloadShown(!current.isEmpty() ? current : lastUrl);
+            return;
+        }
+        view.reload();
+    }
+
     /** Does a core.WebCommand, with value for messages and scripts, and for WebLoad the source's URL, with its HTML and base URL. */
     void command(int command, String value, String loadHTML, String loadBaseURL) {
         switch (command) {
-            case Protocol.WEB_RELOAD: view.reload(); break;
+            case Protocol.WEB_RELOAD: reload(); break;
             case Protocol.WEB_GO_BACK: view.goBack(); break;
             case Protocol.WEB_GO_FORWARD: view.goForward(); break;
             case Protocol.WEB_STOP_LOADING: view.stopLoading(); break;
@@ -788,16 +845,23 @@ final class WebNode {
     /** Stops the page and frees the WebView. */
     void destroy() {
         destroyed = true;
+        terminated = false;
+        generation++;
         media.close();
         activeDownloads.cancelAll();
         page = null;
         blobs.clear();
+        // Detach clients and interfaces before stopLoading so teardown never emits
+        // late error, navigation, or render-process-gone callbacks.
+        view.setWebViewClient(new WebViewClient());
+        view.setWebChromeClient(null);
+        view.setDownloadListener(null);
+        view.setOnTouchListener(null);
+        view.removeJavascriptInterface(INTERFACE);
+        view.removeJavascriptInterface(BLOBS);
         view.stopLoading();
         // A WebView is destroyed out of the view hierarchy.
         if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
-        view.setWebViewClient(new WebViewClient());
-        view.removeJavascriptInterface(INTERFACE);
-        view.removeJavascriptInterface(BLOBS);
         view.destroy();
     }
 }

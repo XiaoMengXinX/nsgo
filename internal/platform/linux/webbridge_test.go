@@ -313,3 +313,41 @@ func TestWebBridgeScriptsAndSchemes(t *testing.T) {
 		}
 	}
 }
+
+func TestWebBridgeProcessTerminatedRejectsStaleMessages(t *testing.T) {
+	b := newWebBridgeState(seqTokenSource())
+
+	b.prepareHostNavigation()
+	b.loadStarted()
+	gen1, tok1 := b.pendingGen, b.pendingToken
+	url1 := "https://doc.example/page"
+	b.commit(url1)
+
+	msg1 := makeBridgeMsg(b.viewToken, gen1, tok1, url1, "before-crash")
+	if payload, _, _, ok := b.accept(msg1); !ok || payload != "before-crash" {
+		t.Fatalf("accept before termination = (%q, %v), want (before-crash, true)", payload, ok)
+	}
+
+	// Renderer terminates: active and pending tokens are invalidated immediately.
+	b.processTerminated()
+	if _, _, _, ok := b.accept(msg1); ok {
+		t.Fatal("stale message accepted after processTerminated")
+	}
+
+	// Recovery navigation commits with a fresh generation/token.
+	b.prepareHostNavigation()
+	b.loadStarted()
+	gen2, tok2 := b.pendingGen, b.pendingToken
+	if gen2 <= gen1 || tok2 == tok1 {
+		t.Fatalf("post-termination navigation did not rotate generation/token: (%d,%s) -> (%d,%s)", gen1, tok1, gen2, tok2)
+	}
+	b.commit(url1)
+
+	if _, _, _, ok := b.accept(msg1); ok {
+		t.Fatal("stale pre-crash message accepted after recovery commit")
+	}
+	msg2 := makeBridgeMsg(b.viewToken, gen2, tok2, url1, "after-recovery")
+	if payload, origin, pageURL, ok := b.accept(msg2); !ok || payload != "after-recovery" || origin != "https://doc.example" || pageURL != url1 {
+		t.Fatalf("accept after recovery = (%q, %q, %q, %v), want (after-recovery, https://doc.example, %q, true)", payload, origin, pageURL, ok, url1)
+	}
+}

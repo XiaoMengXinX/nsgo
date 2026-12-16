@@ -102,6 +102,19 @@ func (l SuggestList) Render(cx *core.Scope) core.Node {
 			was = now
 		})
 	})
+	cx.Effect(func() {
+		if shown() {
+			s.SetControls([]*core.Ref{lb.listboxRef})
+			s.SetActiveDescendant(lb.activeDescendant())
+			return
+		}
+		s.SetActiveDescendant(nil)
+		s.SetControls(nil)
+	})
+	cx.Cleanup(func() {
+		s.SetActiveDescendant(nil)
+		s.SetControls(nil)
+	})
 	accept := func(item int) {
 		r := rows.GetUntracked()
 		if item < 0 || item >= len(r) || r[item].Disabled {

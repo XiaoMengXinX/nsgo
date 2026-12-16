@@ -1338,6 +1338,14 @@ func (a *App) apply(b *driver.MountBatch) {
 			} else {
 				a.watchingPointer = it.On
 			}
+		case driver.ItemStartDrag:
+			if a.target == nil {
+				a.startDragSession(it.DragSession())
+			}
+		case driver.ItemCancelDrag:
+			if a.target == nil {
+				a.cancelDragSession(it.DragSession())
+			}
 		case driver.ItemAppearance:
 			a.Appearance = it.Appearance
 		case driver.ItemQuit:

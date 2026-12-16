@@ -866,3 +866,126 @@ kernel void noop(device uint* out [[buffer(0)]]) {
 		t.Fatalf("gpuMetalPreciseSource = %q, want %q", gotSrc, want)
 	}
 }
+
+// TestGPUBindGroupsAccelerationStructure verifies that render passes bind TLAS
+// objects to vertex and/or fragment buffer indices according to visibility and
+// pipeline stage slots, and mark each instanced BLAS resident via
+// useResource:usage:stages: with matching MTLRenderStages.
+func TestGPUBindGroupsAccelerationStructure(t *testing.T) {
+	const (
+		tlasID driver.GPUID = 1
+
+		layoutFrag driver.GPUID = 10
+		layoutVert driver.GPUID = 11
+		layoutBoth driver.GPUID = 12
+
+		groupFrag driver.GPUID = 20
+		groupVert driver.GPUID = 21
+		groupBoth driver.GPUID = 22
+	)
+
+	var ops []gpuBindOp
+	r := &gpuRender{
+		accels: map[driver.GPUID]*gpuAccel{
+			tlasID: {object: 0x501, instanced: []objc.ID{0x601, 0x602}},
+		},
+		layouts:      map[driver.GPUID]*gpuBindGroupLayout{},
+		groups:       map[driver.GPUID]*gpuBindGroup{},
+		bindRecorder: func(op gpuBindOp) { ops = append(ops, op) },
+	}
+	r.layouts[layoutFrag] = newBindGroupLayout(&driver.GPUBindGroupLayoutDesc{
+		Entries: []driver.GPUBindGroupLayoutEntry{
+			{Binding: 0, Visibility: driver.GPUStageFragment, Type: driver.GPUBindingAccelerationStructure},
+		},
+	})
+	r.layouts[layoutVert] = newBindGroupLayout(&driver.GPUBindGroupLayoutDesc{
+		Entries: []driver.GPUBindGroupLayoutEntry{
+			{Binding: 0, Visibility: driver.GPUStageVertex, Type: driver.GPUBindingAccelerationStructure},
+		},
+	})
+	r.layouts[layoutBoth] = newBindGroupLayout(&driver.GPUBindGroupLayoutDesc{
+		Entries: []driver.GPUBindGroupLayoutEntry{
+			{Binding: 0, Visibility: driver.GPUStageVertex | driver.GPUStageFragment, Type: driver.GPUBindingAccelerationStructure},
+		},
+	})
+	r.groups[groupFrag] = r.newBindGroup(&driver.GPUBindGroupDesc{
+		Layout:  layoutFrag,
+		Entries: []driver.GPUBindGroupEntry{{Binding: 0, AccelerationStructure: tlasID}},
+	})
+	r.groups[groupVert] = r.newBindGroup(&driver.GPUBindGroupDesc{
+		Layout:  layoutVert,
+		Entries: []driver.GPUBindGroupEntry{{Binding: 0, AccelerationStructure: tlasID}},
+	})
+	r.groups[groupBoth] = r.newBindGroup(&driver.GPUBindGroupDesc{
+		Layout:  layoutBoth,
+		Entries: []driver.GPUBindGroupEntry{{Binding: 0, AccelerationStructure: tlasID}},
+	})
+
+	sharedPipe := &gpuPipeline{
+		fragment: 0x999,
+		slots: []gpuBindingSlot{
+			{Group: 0, Binding: 0, Kind: shaderir.BindingAccelerationStructure, Slot: 8, Stage: driver.GPUStageVertex | driver.GPUStageFragment},
+		},
+	}
+	sharedPipe.indexSlots()
+
+	sepPipe := &gpuPipeline{
+		fragment: 0x999,
+		slots: []gpuBindingSlot{
+			{Group: 0, Binding: 0, Kind: shaderir.BindingAccelerationStructure, Slot: 8, Stage: driver.GPUStageVertex},
+			{Group: 0, Binding: 0, Kind: shaderir.BindingAccelerationStructure, Slot: 9, Stage: driver.GPUStageFragment},
+		},
+	}
+	sepPipe.indexSlots()
+
+	depthOnlyPipe := &gpuPipeline{
+		fragment: 0,
+		slots: []gpuBindingSlot{
+			{Group: 0, Binding: 0, Kind: shaderir.BindingAccelerationStructure, Slot: 8, Stage: driver.GPUStageVertex},
+		},
+	}
+	depthOnlyPipe.indexSlots()
+
+	run := func(name string, pipe *gpuPipeline, groupID driver.GPUID, want []gpuBindOp) {
+		t.Helper()
+		ops = ops[:0]
+		ps := passState{pipeline: pipe}
+		if err := r.command(&ps, driver.GPUCommand{Kind: driver.GPUCmdSetBindGroup, Slot: 0, ID: groupID}); err != nil {
+			t.Fatalf("%s: SetBindGroup: %v", name, err)
+		}
+		r.bindGroups(&ps)
+		if !slices.Equal(ops, want) {
+			t.Fatalf("%s:\n got  %+v\n want %+v", name, ops, want)
+		}
+	}
+
+	run("fragment-only", sharedPipe, groupFrag, []gpuBindOp{
+		{kind: gpuBindFragmentAccel, obj: 0x501, slot: 8},
+		{kind: gpuBindUseResource, obj: 0x601, stages: mtlRenderStageFragment},
+		{kind: gpuBindUseResource, obj: 0x602, stages: mtlRenderStageFragment},
+	})
+	run("vertex-only", sharedPipe, groupVert, []gpuBindOp{
+		{kind: gpuBindVertexAccel, obj: 0x501, slot: 8},
+		{kind: gpuBindUseResource, obj: 0x601, stages: mtlRenderStageVertex},
+		{kind: gpuBindUseResource, obj: 0x602, stages: mtlRenderStageVertex},
+	})
+	run("both-stages-shared", sharedPipe, groupBoth, []gpuBindOp{
+		{kind: gpuBindVertexAccel, obj: 0x501, slot: 8},
+		{kind: gpuBindFragmentAccel, obj: 0x501, slot: 8},
+		{kind: gpuBindUseResource, obj: 0x601, stages: mtlRenderStageVertex | mtlRenderStageFragment},
+		{kind: gpuBindUseResource, obj: 0x602, stages: mtlRenderStageVertex | mtlRenderStageFragment},
+	})
+	run("separate-modules", sepPipe, groupBoth, []gpuBindOp{
+		{kind: gpuBindVertexAccel, obj: 0x501, slot: 8},
+		{kind: gpuBindUseResource, obj: 0x601, stages: mtlRenderStageVertex},
+		{kind: gpuBindUseResource, obj: 0x602, stages: mtlRenderStageVertex},
+		{kind: gpuBindFragmentAccel, obj: 0x501, slot: 9},
+		{kind: gpuBindUseResource, obj: 0x601, stages: mtlRenderStageFragment},
+		{kind: gpuBindUseResource, obj: 0x602, stages: mtlRenderStageFragment},
+	})
+	run("depth-only-vertex", depthOnlyPipe, groupBoth, []gpuBindOp{
+		{kind: gpuBindVertexAccel, obj: 0x501, slot: 8},
+		{kind: gpuBindUseResource, obj: 0x601, stages: mtlRenderStageVertex},
+		{kind: gpuBindUseResource, obj: 0x602, stages: mtlRenderStageVertex},
+	})
+}

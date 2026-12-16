@@ -111,6 +111,7 @@ type Env struct {
 	canReadFrontmost  *Signal[bool]
 	canReadIdleTime   *Signal[bool]
 	canWatchPointer   *Signal[bool]
+	canStartDrag      *Signal[bool]
 	customCursor      *Signal[bool]
 	canRenderDrawings *Signal[bool]
 	wideColor         *Signal[bool]
@@ -253,6 +254,7 @@ func newEnv(cx *Scope, app *Env) *Env {
 		canReadFrontmost:          f(),
 		canReadIdleTime:           f(),
 		canWatchPointer:           f(),
+		canStartDrag:              f(),
 		customCursor:              f(),
 		canRenderDrawings:         f(),
 		wideColor:                 f(),
@@ -433,6 +435,7 @@ func (e *Env) set(v Environment) {
 	e.canReadFrontmost.Set(v.CanReadFrontmostApp)
 	e.canReadIdleTime.Set(v.CanReadIdleTime && !v.Simulated)
 	e.canWatchPointer.Set(v.CanWatchPointer && !v.Simulated)
+	e.canStartDrag.Set(supportsDragSession(v))
 	e.customCursor.Set(supportsCustomCursor(v))
 	e.canRenderDrawings.Set(v.CanRenderDrawings)
 	e.wideColor.Set(v.WideColor)
@@ -988,6 +991,21 @@ func (e *Env) WideColor() bool { return e.wideColor.Get() }
 
 // HasSecureRandom reports whether crypto/rand, and everything seeded from it (keys, nonces, tokens, math/rand/v2's default source), reads cryptographically secure bytes here. It is true on every target but a mini program or mini game on a host without a secure random source: Alipay, Douyin's sandbox, a Douyin base library before 2.87.0, and Douyin mini games, whose API documents none. There the app still starts, but crypto/rand serves ChaCha20 seeded from weak entropy (the time, performance.now and Math.random), which an attacker who can guess when the app started may reproduce; an app that makes secrets should make them on its server, or refuse the feature, when this is false.
 func (e *Env) HasSecureRandom() bool { return e.secureRandom.Get() }
+
+// CanStartDrag reports whether desktop.StartDrag can begin an explicit native
+// desktop value drag session on this surface: true on macOS and Linux, false
+// on Windows (pending OLE), mobile targets, the web and simulated environments.
+func (e *Env) CanStartDrag() bool { return e.canStartDrag.Get() }
+
+func supportsDragSession(v Environment) bool {
+	if v.Simulated {
+		return false
+	}
+	if v.CanStartDrag {
+		return true
+	}
+	return v.OS == OSMacOS || v.OS == OSLinux
+}
 
 func supportsCustomCursor(v Environment) bool {
 	if v.CustomCursor {

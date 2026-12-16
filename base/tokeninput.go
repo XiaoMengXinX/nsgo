@@ -1941,8 +1941,12 @@ func (e *tokenInput) sinkView() core.Node {
 			}
 		},
 	}
-	if e.p.Suggest != nil && in.Role == 0 {
-		in.Role = core.RoleCombobox
+	if e.p.Suggest != nil {
+		if in.Role == 0 {
+			in.Role = core.RoleCombobox
+		}
+		in.ActiveDescendantFunc = e.p.Suggest.ActiveDescendant
+		in.ControlsFunc = e.p.Suggest.Controls
 	}
 	return in
 }

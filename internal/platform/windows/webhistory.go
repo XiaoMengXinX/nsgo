@@ -45,14 +45,16 @@ func (wv *webView) devTools(method, params, what string, done func(string, error
 	}
 }
 
-func (wv *webView) readHistory(done func(*webHistorySnapshot)) {
+func (wv *webView) readHistory(reportErr bool, done func(*webHistorySnapshot)) {
 	wv.devTools("Page.getNavigationHistory", "{}", "read its history", func(data string, err error) {
 		var history webHistorySnapshot
 		if err == nil {
 			err = json.Unmarshal([]byte(data), &history)
 		}
 		if err != nil {
-			wv.report(driver.Event{Kind: driver.EventError, Text: err.Error()})
+			if reportErr {
+				wv.report(driver.Event{Kind: driver.EventError, Text: err.Error()})
+			}
 			done(nil)
 			return
 		}
@@ -69,8 +71,15 @@ func (wv *webView) readHistory(done func(*webHistorySnapshot)) {
 
 func (wv *webView) historyCommand(command driver.WebCommand) {
 	started := wv.started
-	wv.readHistory(func(history *webHistorySnapshot) {
-		if history == nil || wv.started != started {
+	web := wv.web
+	wv.readHistory(command != driver.WebReload, func(history *webHistorySnapshot) {
+		if wv.closed || wv.web != web || wv.started != started {
+			return
+		}
+		if history == nil {
+			if command == driver.WebReload {
+				wv.navigate()
+			}
 			return
 		}
 		index := history.CurrentIndex
@@ -81,6 +90,9 @@ func (wv *webView) historyCommand(command driver.WebCommand) {
 			index++
 		}
 		if index < 0 || index >= len(history.Entries) {
+			if command == driver.WebReload {
+				wv.navigate()
+			}
 			return
 		}
 		entry := history.Entries[index]
@@ -88,10 +100,14 @@ func (wv *webView) historyCommand(command driver.WebCommand) {
 		wv.cut = wv.started
 		wv.historySource, wv.historyURL = source, entry.URL
 		if command == driver.WebReload {
+			if source != nil && source.HTML != "" && source.BaseURL != "" {
+				wv.html, wv.base = source.HTML, source.BaseURL
+				wv.serveHTML()
+			}
 			wv.historyKind = webNavigationReload
 			if hr := wv.web.call(webReload); failed(hr) {
 				wv.historySource = nil
-				wv.report(driver.Event{Kind: driver.EventError, Text: hresultError("nsgo: the web view could not reload", hr).Error()})
+				wv.navigate()
 			}
 			return
 		}

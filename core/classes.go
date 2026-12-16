@@ -11,18 +11,114 @@ import (
 // environment when they are set and again when what they depend on
 // changes, then merged under the node's own style.
 
+// classSpacing holds the child-spacing margins resolved from space-x-* and space-y-*.
+type classSpacing struct {
+	spaceX, spaceY Points
+	spaceImportant bool
+	hasSpaceX      bool
+	hasSpaceY      bool
+	reverseX       bool
+	reverseY       bool
+}
+
+func spacingOf(p classProps) classSpacing {
+	return classSpacing{
+		spaceX:         p.spaceX,
+		spaceY:         p.spaceY,
+		spaceImportant: p.spaceImportant,
+		hasSpaceX:      p.hasSpaceX,
+		hasSpaceY:      p.hasSpaceY,
+		reverseX:       p.reverseX,
+		reverseY:       p.reverseY,
+	}
+}
+
+type resolvedClassKey struct {
+	list     *classList
+	dark     bool
+	contrast bool
+	rtl      bool
+	reduce   bool
+	os       OS
+	pointer  Pointer
+	window   Size
+	palette  *Palette
+	theme    *Theme
+	tokens   uint64
+}
+
+func resolvedClassKeyOf(l *classList, env *classEnv) resolvedClassKey {
+	return resolvedClassKey{
+		list:     l,
+		dark:     env.dark,
+		contrast: env.contrast,
+		rtl:      env.rtl,
+		reduce:   env.reduce,
+		os:       env.os,
+		pointer:  env.pointer,
+		window:   env.window,
+		palette:  env.palette,
+		theme:    env.theme,
+		tokens:   env.hostColors.id,
+	}
+}
+
 // nodeClasses are a node's classes and what they resolved to.
 type nodeClasses struct {
 	list              *classList
 	env               classEnv // what they were resolved for
 	normal, important *Style   // always non-nil (shared/interned, &zeroStyle when empty)
-	props             classProps
+	spacing           classSpacing
 	watch             uint16
 	// position is the node's place among its parent's native children, from the parent's last child walk (classKids). Only positional classes keep it current.
 	position uint8
-	// bound is set once the node follows the environment.
-	bound   bool
-	related bool
+	related  bool
+}
+
+// resolveSharedClasses returns an immutable, engine-cached *nodeClasses for a
+// classList that depends only on env (not positional, peer or relational).
+func (t *Tree) resolveSharedClasses(l *classList, env *classEnv) *nodeClasses {
+	key := resolvedClassKeyOf(l, env)
+	if cached, ok := t.rt.resolvedClasses.Get(key); ok {
+		return cached
+	}
+	e := *env
+	e.position = 0
+	e.peer = nil
+	e.has = nil
+	props := l.resolveInto(&e, &t.cnormal, &t.cimportant, &t.cnprops, &t.ciprops)
+	if g := l.groups; len(g) > 0 {
+		t.cnormal.Group = g[len(g)-1]
+		if t.cnormal.Group == "" {
+			t.cnormal.Group = "group"
+		}
+	}
+	c := &nodeClasses{
+		list:      l,
+		env:       e,
+		normal:    t.internStyle(&t.cnormal),
+		important: t.internStyle(&t.cimportant),
+		spacing:   spacingOf(props),
+	}
+	t.rt.resolvedClasses.Put(key, c)
+	return c
+}
+
+// setClassesRTL updates n's resolved classes for a subtree layout-direction
+// change without mutating a shared *nodeClasses entry.
+func (t *Tree) setClassesRTL(n *node, rtl bool) {
+	c := n.cls
+	if c == nil {
+		return
+	}
+	if n.hasFlag(flagClassShared) {
+		env := c.env
+		env.rtl = rtl
+		n.cls = t.resolveSharedClasses(c.list, &env)
+		return
+	}
+	c.env.rtl = rtl
+	t.resolveClasses(n)
 }
 
 // setClasses gives n the classes in class, resolved now.
@@ -37,8 +133,9 @@ func (t *Tree) setClasses(n *node, class string) {
 	if class == "" {
 		// A node that follows the environment keeps following it, with
 		// no classes, so classes set again do not follow it twice.
-		if n.cls == nil || !n.cls.bound {
+		if n.cls == nil || !n.hasFlag(flagClassEnvBound) {
 			n.cls = nil
+			n.flags &^= flagClassShared
 			t.trackClassRelations(n)
 			return
 		}
@@ -50,13 +147,33 @@ func (t *Tree) setClasses(n *node, class string) {
 		return
 	}
 	t.rt.reportUnknown(l)
-	c := &nodeClasses{list: l, env: env, normal: &zeroStyle, important: &zeroStyle}
 	old := n.cls
+	wasRelated := old != nil && old.related
+	if !l.positional && !l.peerDependent && !l.relational && !wasRelated {
+		n.cls = t.resolveSharedClasses(l, &env)
+		n.flags |= flagClassShared
+		if len(l.peers) > 0 {
+			t.peerStyled = true
+			if p := n.nativeParent(); p != nil {
+				t.queuePeerParent(p)
+			}
+		}
+		if l.spacing {
+			t.queueClassKids(n)
+		}
+		t.trackClassRelations(n)
+		if (l.env || len(l.unknown) > 0 || hasEnvSpans(n)) && !n.hasFlag(flagClassEnvBound) {
+			n.flags |= flagClassEnvBound
+			t.followEnv(n)
+		}
+		return
+	}
+	c := &nodeClasses{list: l, env: env, normal: &zeroStyle, important: &zeroStyle}
 	if old != nil {
-		c.bound = old.bound
 		c.position = old.position
 	}
 	n.cls = c
+	n.flags &^= flagClassShared
 	inFlow := n.inFlow()
 	deferPositional := false
 	if l.positional && (old == nil || !old.list.positional) {
@@ -83,8 +200,8 @@ func (t *Tree) setClasses(n *node, class string) {
 		t.resolveClasses(n)
 	}
 	// A replacement theme may define a previously unknown color.
-	if (l.env || len(l.unknown) > 0 || hasEnvSpans(n)) && !c.bound {
-		c.bound = true
+	if (l.env || len(l.unknown) > 0 || hasEnvSpans(n)) && !n.hasFlag(flagClassEnvBound) {
+		n.flags |= flagClassEnvBound
 		t.followEnv(n)
 	}
 }
@@ -132,10 +249,11 @@ func (t *Tree) followSpanClasses(n *node) {
 	}
 	if n.cls == nil {
 		env := t.classEnvUntracked(n)
-		n.cls = &nodeClasses{list: t.rt.parseClasses(&env, " "), env: env, normal: &zeroStyle, important: &zeroStyle}
+		n.cls = t.resolveSharedClasses(t.rt.parseClasses(&env, " "), &env)
+		n.flags |= flagClassShared
 	}
-	if !n.cls.bound {
-		n.cls.bound = true
+	if !n.hasFlag(flagClassEnvBound) {
+		n.flags |= flagClassEnvBound
 		t.followEnv(n)
 	}
 }
@@ -160,16 +278,33 @@ func (t *Tree) followEnv(n *node) {
 			if c == nil || n.deleted {
 				return
 			}
-			c.env = env
 			if n.created {
-				c.env.rtl = n.rtl
+				env.rtl = n.rtl
 			}
-			if !c.list.parsedFor(&env) {
-				c.list = t.rt.parseClasses(&env, c.list.class)
-				t.rt.reportUnknown(c.list)
-				t.trackClassRelations(n)
+			if n.hasFlag(flagClassShared) {
+				l := c.list
+				reparsed := false
+				if !l.parsedFor(&env) {
+					l = t.rt.parseClasses(&env, l.class)
+					t.rt.reportUnknown(l)
+					reparsed = true
+				}
+				n.cls = t.resolveSharedClasses(l, &env)
+				if reparsed {
+					t.trackClassRelations(n)
+				}
+				if l.spacing {
+					t.queueClassKids(n)
+				}
+			} else {
+				c.env = env
+				if !c.list.parsedFor(&env) {
+					c.list = t.rt.parseClasses(&env, c.list.class)
+					t.rt.reportUnknown(c.list)
+					t.trackClassRelations(n)
+				}
+				t.resolveClasses(n)
 			}
-			t.resolveClasses(n)
 			t.resolveSpanClasses(n)
 			if t.restyle(n) {
 				t.markLayout(n)
@@ -209,7 +344,7 @@ func (t *Tree) resolveClassesAt(n *node, position uint8) {
 	if !tailwindEnabled {
 		return
 	}
-	c := n.cls
+	c := n.ownClasses()
 	c.position = position
 	env := c.env
 	if c.list.peerDependent {
@@ -237,7 +372,7 @@ func (t *Tree) resolveClassesAt(n *node, position uint8) {
 	}
 	c.normal = t.internStyle(&t.cnormal)
 	c.important = t.internStyle(&t.cimportant)
-	c.props = props
+	c.spacing = spacingOf(props)
 }
 
 // position returns n's place among the native children of its parent, searched now. Relational selectors read it of the views they match; a node's own positional classes take theirs from its parent's child walk instead.
@@ -339,8 +474,8 @@ func (n *node) withClasses(style Style) Style {
 			style = mergeStyles(style, *c.important)
 		}
 	}
-	if p := n.nativeParent(); p != nil && p.cls != nil && (p.cls.props.hasSpaceX || p.cls.props.hasSpaceY) {
-		sp := p.cls.props
+	if p := n.nativeParent(); p != nil && p.cls != nil && (p.cls.spacing.hasSpaceX || p.cls.spacing.hasSpaceY) {
+		sp := p.cls.spacing
 		kids := p.flatChildren()
 		if len(kids) > 0 && kids[len(kids)-1] != n {
 			m := &style.Margin

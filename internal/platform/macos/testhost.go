@@ -128,8 +128,6 @@ func offscreenRefusal(it *driver.MountItem) string {
 			return it.Kind.String() + " WindowDragOn"
 		case p.DragFiles != nil:
 			return it.Kind.String() + " DragFiles"
-		case p.DragValue != nil:
-			return it.Kind.String() + " DragValue"
 		case p.AcceptsValueDrop:
 			return it.Kind.String() + " AcceptsValueDrop"
 		}

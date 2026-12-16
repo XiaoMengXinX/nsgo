@@ -1575,6 +1575,7 @@ const (
 	GPUAPIDirect3D11 = "direct3d11"
 	GPUAPIOpenGL     = "opengl"
 	GPUAPIOpenGLES   = "opengles"
+	GPUAPIVulkan     = "vulkan"
 	GPUAPIWebGPU     = "webgpu"
 	GPUAPIWebGL2     = "webgl2"
 )

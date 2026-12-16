@@ -1,5 +1,7 @@
 package core
 
+import "strings"
+
 // Props only one platform has are grouped in a field named after it, as
 // NSH's ios, android and desktop objects: other platforms ignore them.
 // What two platforms have stays a field of the element.
@@ -29,41 +31,158 @@ type DesktopViewProps struct {
 	DragFilesMove bool
 	// OnDragFilesEnd receives what the destination did with the files once a drag DragFiles started ends, DragCancelled when nothing took them.
 	OnDragFilesEnd func(DragOperation)
-	// DragValue returns an application-defined payload a drag on the view carries across the app's desktop windows, using the platform's native drag-and-drop protocol. Returning a zero DragValue (empty Type), or setting the view Disabled, disables dragging. The drag starts once the press moves past the platform's drag threshold and takes the pointer from OnPan; mobile platforms and the web ignore it. When both DragFiles and DragValue are active on the same view, DragFiles takes precedence. Give the view a menu or keyboard path to the same action for users who cannot drag.
-	DragValue func() DragValue
-	// DragValueMove lets the destination move the value rather than copy it; otherwise the drag offers Copy.
-	DragValueMove bool
-	// OnDragValueEnd receives the operation the destination took once a drag DragValue started ends, or DragCancelled when the drag was cancelled or dropped where nothing accepted it.
-	OnDragValueEnd func(DragOperation)
-	// DropValueTypes lists the DragValue.Type names this view accepts when OnValueDrop is set. When empty, the view accepts any DragValue type.
+	// DropValueTypes lists the payload Type names (desktop.DragOptions.Type)
+	// this view accepts when OnValueDrop is set. When empty, the view accepts
+	// any dragged value type.
 	DropValueTypes []string
-	// OnValueDragEnter, OnValueDragMove, OnValueDragLeave and OnValueDrop follow a DragValue dragged over and dropped on this view across desktop windows. The innermost enabled view under the pointer with OnValueDrop whose DropValueTypes matches the payload's Type takes the drop, bounded by the topmost modal.
+	// DropValueActions restricts which operations this view accepts when
+	// OnValueDrop is set. Zero accepts any offered action, selecting a single
+	// negotiated operation (Move only when offered, otherwise Copy, then Link).
+	DropValueActions DragActions
+	// OnValueDragEnter, OnValueDragMove, OnValueDragLeave and OnValueDrop
+	// follow a desktop value drag started with desktop.StartDrag (or dragged
+	// from another NSGo process) over and onto this view across or within
+	// desktop windows. The innermost enabled view under the pointer with
+	// OnValueDrop whose DropValueTypes and DropValueActions match takes the
+	// drop, bounded by the topmost modal.
 	OnValueDragEnter func(ValueDropEvent)
 	OnValueDragMove  func(ValueDropEvent)
 	OnValueDragLeave func(ValueDropEvent)
 	OnValueDrop      func(ValueDropEvent)
 }
 
-// DragValue is an application-defined payload dragged between views across
-// desktop windows (DesktopViewProps.DragValue). Type identifies the payload
-// kind (for example "myapp.tab" or "application/x-myapp-tab"); an empty Type
-// disables dragging. Data carries the payload bytes.
-type DragValue struct {
+// DragActions is a bitmask of operations a desktop drag source offers
+// (desktop.DragOptions.Actions) or a drop target accepts
+// (DesktopViewProps.DropValueActions).
+type DragActions uint8
+
+const (
+	// DragActionCopy offers or accepts copying the dragged value.
+	DragActionCopy DragActions = 1 << iota
+	// DragActionMove offers or accepts moving the dragged value.
+	DragActionMove
+	// DragActionLink offers or accepts linking to the dragged value.
+	DragActionLink
+)
+
+// String returns the action mask's names joined by "|", or "none" when zero.
+func (a DragActions) String() string {
+	var parts []string
+	if a&DragActionCopy != 0 {
+		parts = append(parts, "copy")
+	}
+	if a&DragActionMove != 0 {
+		parts = append(parts, "move")
+	}
+	if a&DragActionLink != 0 {
+		parts = append(parts, "link")
+	}
+	if len(parts) == 0 {
+		return "none"
+	}
+	return strings.Join(parts, "|")
+}
+
+// DragSessionID uniquely identifies an in-process desktop drag session started
+// by desktop.StartDrag. Zero means the drag originated outside the process.
+type DragSessionID uint64
+
+// DragEndReason reports why a desktop drag session ended (DragResult.Reason).
+type DragEndReason uint8
+
+const (
+	// DragEndCompleted means a drop target accepted and completed the drag.
+	DragEndCompleted DragEndReason = iota
+	// DragEndNoTarget means the drag was released where no target accepted it.
+	DragEndNoTarget
+	// DragEndCancelled means the user cancelled the drag (for example with
+	// Escape) or the app called DragSession.Cancel.
+	DragEndCancelled
+	// DragEndFailed means the platform could not start or complete the drag.
+	DragEndFailed
+)
+
+// String returns the reason's name.
+func (r DragEndReason) String() string {
+	switch r {
+	case DragEndCompleted:
+		return "completed"
+	case DragEndNoTarget:
+		return "no-target"
+	case DragEndCancelled:
+		return "cancelled"
+	case DragEndFailed:
+		return "failed"
+	default:
+		return "unknown"
+	}
+}
+
+// DragResult reports how a desktop drag session started by desktop.StartDrag
+// ended (DragOptions.OnEnd). It is the core's part of desktop.DragResult.
+type DragResult struct {
+	// Operation is the single operation the drop target performed, or
+	// DragCancelled when the drag did not complete on a target.
+	Operation DragOperation
+	// Reason distinguishes a completed drop from no accepting target, user or
+	// programmatic cancellation, or platform failure.
+	Reason DragEndReason
+}
+
+// DragOptions configures an explicit desktop value drag session started by
+// desktop.StartDrag. It is the core's part of desktop.DragOptions.
+type DragOptions struct {
+	// Type identifies the payload kind (for example "myapp.tab"). Required;
+	// an empty Type fails StartDrag with ErrDragInvalid.
 	Type string
+	// Data carries the cross-process payload bytes published over the
+	// platform's native drag protocol. For in-process drags it is also
+	// delivered synchronously on enter, move and drop.
 	Data []byte
+	// Value carries an optional typed Go value for in-process drop targets
+	// (delivered synchronously on ValueDropEvent.Value during enter, move and
+	// drop). Cross-process drags leave Value nil.
+	Value any
+	// Actions is the bitmask of operations offered to drop targets. Zero
+	// defaults to DragActionCopy. Set a single flag (such as DragActionMove)
+	// when the drag only supports one operation.
+	Actions DragActions
+	// Image is an optional drag icon displayed under the pointer while
+	// dragging.
+	Image ImageSource
+	// Hotspot is the pointer offset inside Image in logical points from its
+	// top-left corner.
+	Hotspot Point
+	// OnEnd runs once on the engine goroutine when the drag session finishes,
+	// even if the view or scope that started the drag was removed during drop.
+	OnEnd func(DragResult)
 }
 
 // ValueDropEvent describes a desktop value drag entering, moving over, leaving
 // or dropping on a view (DesktopViewProps.OnValueDragEnter, OnValueDragMove,
 // OnValueDragLeave, OnValueDrop).
 type ValueDropEvent struct {
-	// Type identifies the dragged payload (DragValue.Type).
+	// SessionID identifies the in-process drag session, or 0 for a drag from
+	// another process.
+	SessionID DragSessionID
+	// Type identifies the dragged payload (desktop.DragOptions.Type).
 	Type string
-	// Data carries the payload bytes on OnValueDrop, and is nil on enter,
-	// move and leave.
+	// Data carries the payload bytes. For in-process drags, Data is populated
+	// synchronously on enter, move and drop. For cross-process drags, Data is
+	// populated on drop and nil on enter, move and leave.
 	Data []byte
+	// Value carries the optional typed in-process payload
+	// (desktop.DragOptions.Value) synchronously on enter, move and drop, and
+	// is nil for cross-process drags or on leave.
+	Value any
+	// Actions is the bitmask of operations offered by the drag source.
+	Actions DragActions
+	// Operation is the negotiated single operation for this target (for
+	// example DragMoved or DragCopied), or DragCancelled when none matched.
+	Operation DragOperation
 	// Position is the pointer position in the target view's local coordinates
-	// (its last known position on leave).
+	// (its last known position on leave). Note that on Wayland an initial
+	// enter may report (0, 0) before the first motion event arrives.
 	Position Point
 	// PagePosition is the pointer position in the root view (the surface, or
 	// its modal).

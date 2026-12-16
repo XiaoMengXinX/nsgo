@@ -183,7 +183,7 @@ func resolveHit(rootNative objc.ID, hit *view, local apple.CGPoint, raw bool) ob
 			if v.kind == driver.KindVideo && v.native != n {
 				return deepest // the player's controls
 			}
-			if (v.pressable() || v.events.Has(driver.EventPan) || v.dragsFiles() || v.dragsValue()) && v.native == n {
+			if (v.pressable() || v.events.Has(driver.EventPan) || v.dragsFiles()) && v.native == n {
 				if v.glassInteractive && v.glassContent != 0 {
 					return v.glassContent
 				}

@@ -301,6 +301,7 @@ func (w *window) buildEnvironment(lazy bool) driver.Environment {
 		CanReadFrontmostApp: true,
 		CanReadIdleTime:     true,
 		CanWatchPointer:     true,
+		CanStartDrag:        w.hwnd != 0,
 		CustomCursor:        true,
 		HardwareKeyboard:    true,
 

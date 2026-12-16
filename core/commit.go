@@ -746,8 +746,7 @@ func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, fo
 			// its ancestors' styles may set apart from the app's.
 			if tailwindEnabled {
 				if c := n.cls; c != nil && c.list.env && c.env.rtl != rtl {
-					c.env.rtl = rtl
-					t.resolveClasses(n)
+					t.setClassesRTL(n, rtl)
 					t.restyle(n)
 				} else if n.env != nil {
 					t.restyle(n)

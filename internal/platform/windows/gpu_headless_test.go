@@ -59,6 +59,13 @@ func TestD3D11HeadlessHardwareAdapter(t *testing.T) {
 		}
 		adapter := r.Device().Adapter()
 		switch adapter.API {
+		case gpu.APIVulkan:
+			if adapter.Description == "" {
+				t.Errorf("hardware renderer Vulkan adapter missing description: %+v", adapter)
+			}
+			if !r.Device().SupportsCompute() {
+				t.Errorf("hardware renderer Vulkan adapter does not report compute support")
+			}
 		case gpu.APIOpenGL:
 			if adapter.Description == "" {
 				t.Errorf("hardware renderer OpenGL adapter missing description: %+v", adapter)
@@ -71,7 +78,7 @@ func TestD3D11HeadlessHardwareAdapter(t *testing.T) {
 				t.Errorf("hardware renderer adapter = %+v; want Direct3D 11 on the default adapter", adapter)
 			}
 		default:
-			t.Errorf("hardware renderer adapter = %+v; want OpenGL or Direct3D 11", adapter)
+			t.Errorf("hardware renderer adapter = %+v; want Vulkan, OpenGL, or Direct3D 11", adapter)
 		}
 	})
 }

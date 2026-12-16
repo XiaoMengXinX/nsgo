@@ -188,6 +188,22 @@ func (b *webBridgeState) cancelNavigation() {
 	b.ownPrepared = false
 }
 
+// processTerminated invalidates the active and pending bridge state when the
+// web process terminates or the view tears down, rejecting any late script
+// messages from the dead renderer until a new document commits.
+func (b *webBridgeState) processTerminated() {
+	b.committed = false
+	b.activeGen = 0
+	b.activeToken = ""
+	b.activeURI = ""
+	b.activeOrigin = ""
+	b.pendingGen = 0
+	b.pendingToken = ""
+	b.inTransition = false
+	b.ownPrepared = false
+	b.refused = false
+}
+
 // script returns the top-frame DOCUMENT_START user script for the next
 // document to commit.
 func (b *webBridgeState) script() string {

@@ -568,6 +568,12 @@ func (h *richEditHost) redo() bool {
 	return ok && r != 0
 }
 
+// stopGroupTyping ends RichEdit's current typing undo group so an adjacent
+// EM_REPLACESEL edit stands as its own undo step.
+func (h *richEditHost) stopGroupTyping() {
+	h.sendMessage(emStopGroupTyping, 0, 0)
+}
+
 func (h *richEditHost) scrollCaret() {
 	h.sendMessage(emScrollCaret, 0, 0)
 }
@@ -935,8 +941,10 @@ func reHostTxShowCaret(h *richEditHost, fShow uintptr) uintptr {
 func reHostTxSetCaretPos(h *richEditHost, x, y uintptr) uintptr {
 	h.caret.setPos(int32(x), int32(y))
 	if h.in != nil && h.in.w != nil {
-		h.in.caretMoved()
-		h.in.w.followCaretIME()
+		if h.suppressNotify == 0 {
+			h.in.caretMoved()
+			h.in.w.followCaretIME()
+		}
 		if h.in.v != nil {
 			h.in.w.redrawView(h.in.v)
 		}

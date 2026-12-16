@@ -869,11 +869,13 @@ func (a *App) BlurWindow() {
 			h.tree.Dispatch(driver.Event{Kind: driver.EventKeyUp, ID: h.id, Text: h.name, KeyCode: h.code})
 		}
 	}
-	for b := driver.MouseButtonLeft; b <= driver.MouseButtonForward; b++ {
-		if h, ok := a.heldButtons[b]; ok {
-			delete(a.heldButtons, b)
-			if h.reported && h.tree != nil {
-				h.tree.Dispatch(driver.Event{Kind: driver.EventMouseUp, ID: h.id, Button: b})
+	if a.ActiveValueDrag() == nil {
+		for b := driver.MouseButtonLeft; b <= driver.MouseButtonForward; b++ {
+			if h, ok := a.heldButtons[b]; ok {
+				delete(a.heldButtons, b)
+				if h.reported && h.tree != nil {
+					h.tree.Dispatch(driver.Event{Kind: driver.EventMouseUp, ID: h.id, Button: b})
+				}
 			}
 		}
 	}

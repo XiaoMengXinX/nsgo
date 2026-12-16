@@ -12,7 +12,7 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/driver"
 )
 
-// Acceleration structures are MTLAccelerationStructure objects: a BLAS a primitive one of triangle geometry, a TLAS an instance one whose instances name their BLAS by index and carry the app's custom index as Metal's user ID. Builds and refits run on an MTLAccelerationStructureCommandEncoder of the frame's command buffer, in recorded order with copies and passes, and Metal's hazard tracking orders them with the passes that read them. A compute pass binds a TLAS at a buffer index and makes the BLAS it names resident with useResource:usage:, as the shader reaches them only through the TLAS.
+// Acceleration structures are MTLAccelerationStructure objects: a BLAS a primitive one of triangle geometry, a TLAS an instance one whose instances name their BLAS by index and carry the app's custom index as Metal's user ID. Builds and refits run on an MTLAccelerationStructureCommandEncoder of the frame's command buffer, in recorded order with copies and passes, and Metal's hazard tracking orders them with the passes that read them. Compute and render passes bind a TLAS at a buffer index and make the BLAS it names resident with useResource:usage: (compute) or useResource:usage:stages: (render), as the shader reaches them only through the TLAS.
 
 const (
 	mtlAccelUsageRefit           = 1
@@ -20,6 +20,8 @@ const (
 	mtlInstanceDescriptorUserID  = 1
 	mtlResourceStorageModePriv   = 2 << 4
 	mtlResourceUsageRead         = 1
+	mtlRenderStageVertex         = 1 << 0
+	mtlRenderStageFragment       = 1 << 1
 	mtlAttributeFormatFloat2     = 29
 	mtlAttributeFormatFloat3     = 30
 	mtlIndexTypeUInt16           = 0
@@ -29,11 +31,14 @@ const (
 )
 
 var (
-	selSetComputeAccelerationStructure = sel("setAccelerationStructure:atBufferIndex:")
-	selUseResourceUsage                = sel("useResource:usage:")
-	selAccelSizes                      = sel("accelerationStructureSizesWithDescriptor:")
-	selBuildAccel                      = sel("buildAccelerationStructure:descriptor:scratchBuffer:scratchBufferOffset:")
-	selRefitAccel                      = sel("refitAccelerationStructure:descriptor:destination:scratchBuffer:scratchBufferOffset:")
+	selSetComputeAccelerationStructure  = sel("setAccelerationStructure:atBufferIndex:")
+	selSetVertexAccelerationStructure   = sel("setVertexAccelerationStructure:atBufferIndex:")
+	selSetFragmentAccelerationStructure = sel("setFragmentAccelerationStructure:atBufferIndex:")
+	selUseResourceUsage                 = sel("useResource:usage:")
+	selUseResourceUsageStages           = sel("useResource:usage:stages:")
+	selAccelSizes                       = sel("accelerationStructureSizesWithDescriptor:")
+	selBuildAccel                       = sel("buildAccelerationStructure:descriptor:scratchBuffer:scratchBufferOffset:")
+	selRefitAccel                       = sel("refitAccelerationStructure:descriptor:destination:scratchBuffer:scratchBufferOffset:")
 )
 
 // mtlAccelSizes is MTLAccelerationStructureSizes.
@@ -61,9 +66,12 @@ func (a *gpuAccel) release() {
 	a.object, a.scratch, a.instanced, a.instObjects = 0, 0, nil, nil
 }
 
-// metalSupportsRayQuery reports whether dev runs ray queries: Apple GPUs from Apple7 (A14, M1) on with Metal 2.4+ (macOS 12 / iOS 15, which adds user-ID instance descriptors and intersection_query).
+// metalSupportsRayQuery reports whether dev runs ray queries in compute and render stages: Apple GPUs from Apple7 (A14, M1) on with Metal 2.4+ (macOS 12 / iOS 15 / tvOS 16, which adds user-ID instance descriptors, render-stage ray tracing and intersection_query).
 func metalSupportsRayQuery(dev objc.ID) bool {
 	if dev == 0 || !objc.Send[bool](dev, sel("respondsToSelector:"), sel("supportsRaytracing")) || !objc.Send[bool](dev, sel("supportsRaytracing")) {
+		return false
+	}
+	if !objc.Send[bool](dev, sel("respondsToSelector:"), sel("supportsRaytracingFromRender")) || !objc.Send[bool](dev, sel("supportsRaytracingFromRender")) {
 		return false
 	}
 	cls := objc.ID(Class("MTLInstanceAccelerationStructureDescriptor"))

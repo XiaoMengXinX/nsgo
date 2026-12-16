@@ -81,7 +81,7 @@ func (w *window) setViewPass(v *view, pass bool) {
 	}
 	// Reapply what the old widget carried: accessibility, cursor and focus.
 	v.access = accessState{}
-	if v.props.LabelledBy != nil {
+	if v.props.LabelledBy != nil || v.props.ActiveDescendant != 0 || v.props.Controls != nil {
 		w.updateLabelRelation(v)
 	}
 	v.cursorSet, v.cursorKey = false, ""

@@ -31,7 +31,8 @@ func (t *Tree) trackClassRelations(n *node) {
 		scope := relationScope(n)
 		t.relationSources[n] = scope
 		t.relationScopes = nil
-		n.cls.related, n.cls.watch = true, n.cls.list.watch|n.cls.list.reach
+		c := n.ownClasses()
+		c.related, c.watch = true, c.list.watch|c.list.reach
 		t.queueRelationRoot(scope)
 	}
 	t.queueRelations(n)
@@ -180,10 +181,11 @@ func (t *Tree) updateRelationStyles() {
 		if related && n.cls == nil {
 			var env classEnv
 			Untracked(n.owner, func() bool { env = t.classEnv(n); return true })
-			n.cls = &nodeClasses{list: t.rt.parseClasses(&env, " "), env: env}
+			n.cls = &nodeClasses{list: t.rt.parseClasses(&env, " "), env: env, normal: &zeroStyle, important: &zeroStyle}
 		}
 		if c := n.cls; c != nil && (related || c.related) {
-			wasSpace := c.props.hasSpaceX || c.props.hasSpaceY
+			c = n.ownClasses()
+			wasSpace := c.spacing.hasSpaceX || c.spacing.hasSpaceY
 			c.related, c.watch = related, watch|c.list.watch
 			Untracked(n.owner, func() bool { c.env = t.classEnv(n); return true })
 			if n.created {
@@ -193,15 +195,15 @@ func (t *Tree) updateRelationStyles() {
 				c.list = t.rt.parseClasses(&c.env, c.list.class)
 				t.rt.reportUnknown(c.list)
 			}
-			if related && !c.bound {
-				c.bound = true
+			if related && !n.hasFlag(flagClassEnvBound) {
+				n.flags |= flagClassEnvBound
 				t.followEnv(n)
 			}
 			t.resolveClasses(n)
 			if t.restyle(n) {
 				t.markLayout(n)
 			}
-			if wasSpace || c.list.spacing || c.props.hasSpaceX || c.props.hasSpaceY {
+			if wasSpace || c.list.spacing || c.spacing.hasSpaceX || c.spacing.hasSpaceY {
 				// A former spacing rule must clear margins even after the source no longer has any classes or matching rules.
 				for _, child := range n.flatChildren() {
 					if t.restyle(child) {
@@ -336,7 +338,7 @@ func (r *classRule) specificity() int {
 }
 
 func (t *Tree) resolveRelationClasses(n *node) {
-	c := n.cls
+	c := n.ownClasses()
 	type matched struct {
 		rule        classRule
 		specificity int
@@ -396,5 +398,5 @@ func (t *Tree) resolveRelationClasses(n *node) {
 	}
 	c.normal = t.internStyle(&normal)
 	c.important = t.internStyle(&important)
-	c.props = props
+	c.spacing = spacingOf(props)
 }

@@ -378,9 +378,41 @@ type palette struct {
 	known       bool
 	reveal      int
 	list        *core.Ref
+	listboxRef  *core.Ref
+	rowRefs     map[int]*core.Ref
+	rowRefsRev  *core.Signal[int]
 	pointer     *core.Point
 	ahead       typeahead
 	a11y        *core.Signal[int]
+}
+
+func (p *palette) registerRow(item int, ref *core.Ref) {
+	if item < 0 || ref == nil {
+		return
+	}
+	p.rowRefs[item] = ref
+	if p.highlight.GetUntracked() == item {
+		p.rowRefsRev.Set(p.rowRefsRev.GetUntracked() + 1)
+	}
+}
+
+func (p *palette) unregisterRow(item int, ref *core.Ref) {
+	if item < 0 || p.rowRefs[item] != ref {
+		return
+	}
+	delete(p.rowRefs, item)
+	if p.highlight.GetUntracked() == item {
+		p.rowRefsRev.Set(p.rowRefsRev.GetUntracked() + 1)
+	}
+}
+
+func (p *palette) activeDescendant() *core.Ref {
+	i := p.highlight.Get()
+	if i < 0 {
+		return nil
+	}
+	p.rowRefsRev.Get()
+	return p.rowRefs[i]
 }
 
 func (p *palette) setHighlight(item int, keyboard bool) {
@@ -531,7 +563,8 @@ func (c Command) Render(cx *core.Scope) core.Node {
 		}
 		return own.Get()
 	}
-	p := &palette{cx: cx, c: c, highlight: core.NewSignal(cx, -1), reveal: -1, list: new(core.Ref), a11y: core.NewSignal(cx, -1)}
+	p := &palette{cx: cx, c: c, highlight: core.NewSignal(cx, -1), reveal: -1, list: new(core.Ref), listboxRef: new(core.Ref),
+		rowRefs: make(map[int]*core.Ref), rowRefsRev: core.NewSignal(cx, 0), a11y: core.NewSignal(cx, -1)}
 	for i := range p.lit {
 		p.lit[i] = core.NewSignal(cx, -1)
 	}
@@ -666,6 +699,7 @@ func (c Command) Render(cx *core.Scope) core.Node {
 			label = c.Label
 		}
 		bar = append(bar, drawnField(c.SearchField, core.Input{Ref: field, Value: query, Placeholder: c.Placeholder, PlaceholderFunc: c.PlaceholderFunc, AutoFocus: c.AutoFocus, Label: label, LabelFunc: labelFunc,
+			ActiveDescendantFunc: p.activeDescendant, Controls: []*core.Ref{p.listboxRef},
 			// A touch keyboard's return key chooses and keeps the field.
 			SubmitBehavior: core.SubmitBehaviorSubmit, Class: c.SearchClass, Style: c.SearchStyle,
 			InputSource: c.InputSource, KeepInputSource: c.KeepInputSource,
@@ -694,7 +728,7 @@ func (c Command) Render(cx *core.Scope) core.Node {
 		Row:                   p.row,
 		ViewabilityConfig:     core.ViewabilityConfig{ItemVisiblePercentThreshold: listInView},
 		OnViewableItemsChange: p.viewable}
-	children = append(children, core.Scroll{Role: core.RoleListbox, Label: c.Label, Busy: c.Loading, Class: c.ListClass,
+	children = append(children, core.Scroll{Ref: p.listboxRef, Role: core.RoleListbox, Label: c.Label, Busy: c.Loading, Class: c.ListClass,
 		Style: core.Style{FlexShrink: core.Shrink(1), MinHeight: core.Pt(0)}.Merge(c.ListStyle),
 		StyleFunc: func() core.Style {
 			if len(p.shown.Get().rows) == 0 {
@@ -741,7 +775,14 @@ func (c Command) Render(cx *core.Scope) core.Node {
 			return s
 		}
 	}
+	var rootActive func() *core.Ref
+	var rootControls []*core.Ref
+	if c.NoSearch {
+		rootActive = p.activeDescendant
+		rootControls = []*core.Ref{p.listboxRef}
+	}
 	return core.View{Ref: root, ClassFunc: class, Style: c.Style, StyleFunc: style, TestID: c.TestID, OnLayout: c.OnLayout, Tooltip: c.Tooltip,
+		ActiveDescendantFunc: rootActive, Controls: rootControls,
 		Focusable: func() bool { return c.NoSearch }, OnFocus: func() { rootFocused.Set(true) }, OnBlur: func() { rootFocused.Set(false) },
 		Children: children}
 }
@@ -805,6 +846,26 @@ func (p *palette) itemRow(cx *core.Scope, r core.ListRow, row *core.Memo[command
 	label := core.NewMemo(cx, func() string { it, _ := item(); return it.Label })
 	highlighted := core.NewMemo(cx, func() bool { i := index(); return i >= 0 && p.lit[i%listLit].Get() == i })
 	me := new(core.Ref)
+	regItem := -1
+	var regKey any
+	cx.Effect(func() {
+		s := p.shown.Get()
+		i := index()
+		var key any
+		if r := s.rowOf(i); r >= 0 && r < len(s.keys) {
+			key = s.keys[r]
+		}
+		cx.Untrack(func() {
+			if regItem != i || regKey != key {
+				p.unregisterRow(regItem, me)
+				regItem, regKey = i, key
+				if i >= 0 {
+					p.registerRow(i, me)
+				}
+			}
+		})
+	})
+	cx.Cleanup(func() { p.unregisterRow(regItem, me) })
 	cx.Effect(func() {
 		if i := index(); i >= 0 && p.a11y.Get() == i {
 			cx.Untrack(func() {
