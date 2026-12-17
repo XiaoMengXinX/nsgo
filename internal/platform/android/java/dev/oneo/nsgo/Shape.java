@@ -50,6 +50,14 @@ final class Shape {
      */
     static void ellipticRect(Path path, float x, float y, float w, float h, float[][] radii, boolean continuous) {
         float[] tl = radii[0], tr = radii[1], br = radii[2], bl = radii[3];
+        if (!continuous) {
+            // Circular and elliptical corners as a round rect, which Skia
+            // recognizes and clips or fills analytically, where the same
+            // outline drawn as cubics costs a coverage mask in every frame.
+            path.addRoundRect(x, y, x + w, y + h,
+                    new float[] {tl[0], tl[1], tr[0], tr[1], br[0], br[1], bl[0], bl[1]}, Path.Direction.CW);
+            return;
+        }
         float x1 = x + w, y1 = y + h;
         // Each corner: its point, the directions it is entered and left
         // along, its radius along each and how far it may reach.

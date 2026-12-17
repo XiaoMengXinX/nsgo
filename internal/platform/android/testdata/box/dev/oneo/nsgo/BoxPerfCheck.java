@@ -2,6 +2,8 @@ package dev.oneo.nsgo;
 
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Rect;
 import android.view.View;
 
 /**
@@ -13,6 +15,7 @@ public final class BoxPerfCheck {
         checkEmptyBoxSkipsDraw();
         checkSquareRowFastPath();
         checkRoundCardFastPath();
+        checkRoundClipIsRoundRect();
         checkTransformOnlySkipsDecorateAndEffects();
         checkAnimatorViewsStaleAndUnbind();
     }
@@ -108,6 +111,30 @@ public final class BoxPerfCheck {
         sides.borders = new float[] {2, 1, 2, 1};
         sides.borderColors = new int[] {0xff000000, 0xff000000, 0xff000000, 0xff000000};
         check("path".equals(drawn(sides, 100, 40)[0].kind), "unequal sides must stay a path");
+    }
+
+    /** The shape a rounded box clips its content to, as an avatar or a rounded button does, is a round rect Skia clips analytically; continuous corners stay cubics. */
+    private static void checkRoundClipIsRoundRect() {
+        Look avatar = new Look();
+        avatar.radius = 18;
+        Box box = new Box();
+        box.decorate(avatar);
+        Path path = box.shape(new Rect(0, 0, 36, 36), new Path());
+        check(path.roundRects == 1 && path.cubics == 0, "circular corners: round rects " + path.roundRects + ", cubics " + path.cubics);
+        check(path.minX == 0 && path.minY == 0 && path.maxX == 36 && path.maxY == 36, "circular corners: bounds");
+
+        Look corners = new Look();
+        corners.corners = new float[] {12, 12, 0, 0};
+        box.decorate(corners);
+        path = box.shape(new Rect(0, 0, 100, 40), new Path());
+        check(path.roundRects == 1 && path.cubics == 0, "unequal corners: round rects " + path.roundRects + ", cubics " + path.cubics);
+
+        Look continuous = new Look();
+        continuous.radius = 12;
+        continuous.continuous = true;
+        box.decorate(continuous);
+        path = box.shape(new Rect(0, 0, 100, 40), new Path());
+        check(path.roundRects == 0 && path.cubics > 0, "continuous corners must stay cubics");
     }
 
     private static Canvas.Draw[] drawn(Look look, int w, int h) {
