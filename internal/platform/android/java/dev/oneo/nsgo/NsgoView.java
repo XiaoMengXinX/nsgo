@@ -111,6 +111,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Objects;
 import java.util.LinkedHashSet;
@@ -462,6 +463,30 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         return true;
     };
     private int rootID;
+    /**
+     * Nodes in a hidden subtree, such as a list's pooled row, whose animated
+     * values changed. Painting them would invalidate the window on every
+     * frame of an endless animation without drawing anything, and every
+     * such frame redraws the backdrop filters on the screen, so they paint
+     * once they show (paintShown).
+     */
+    private final LinkedHashSet<Node> unpainted = new LinkedHashSet<>();
+    private final ViewTreeObserver.OnPreDrawListener paintShown = new ViewTreeObserver.OnPreDrawListener() {
+        @Override
+        public boolean onPreDraw() {
+            for (Iterator<Node> it = unpainted.iterator(); it.hasNext(); ) {
+                Node n = it.next();
+                if (nodes.get(n.id) != n) {
+                    it.remove();
+                } else if (n.view.isShown()) {
+                    it.remove();
+                    paint(n);
+                }
+            }
+            if (unpainted.isEmpty()) getViewTreeObserver().removeOnPreDrawListener(this);
+            return true;
+        }
+    };
 
     // Animation, on the UI thread: the graph, whether a frame callback is
     // posted and the app waits for it, the nodes whose frames move or which appear, and the views
@@ -832,6 +857,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         if (preferredFrameRate > 0) refreshRateHint();
         if (!effects.isEmpty()) getViewTreeObserver().addOnPreDrawListener(drawEffects);
         if (Build.VERSION.SDK_INT >= 31 && !backdropAncestors.isEmpty()) getViewTreeObserver().addOnPreDrawListener(backdropMoves);
+        if (!unpainted.isEmpty()) getViewTreeObserver().addOnPreDrawListener(paintShown);
         displayManager = getContext().getSystemService(DisplayManager.class);
         if (displayManager != null) displayManager.registerDisplayListener(displayListener, ui);
         // Embedded hosts may already have a focused sibling; keep it there.
@@ -998,6 +1024,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         hapticPatterns.stop();
         getViewTreeObserver().removeOnPreDrawListener(drawEffects);
         getViewTreeObserver().removeOnPreDrawListener(backdropMoves);
+        getViewTreeObserver().removeOnPreDrawListener(paintShown);
         for (ShaderEffect effect : effects) effect.detach();
         if (displayManager != null) {
             displayManager.unregisterDisplayListener(displayListener);
@@ -5772,7 +5799,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             if (n.view instanceof TextNode) {
                 ((TextNode) n.view).setTint(values.has(Animator.PROP_TEXT_COLOR) ? Text.argb(values.textColor) : 0);
             }
-            paint(n);
+            if (n.view.isShown()) {
+                paint(n);
+            } else if (unpainted.add(n) && unpainted.size() == 1 && isAttachedToWindow()) {
+                // Detached, onAttachedToWindow adds it.
+                getViewTreeObserver().addOnPreDrawListener(paintShown);
+            }
         });
         for (int i = 0, count = stickyBoundNodes.size(); i < count; i++) {
             pinSticky(stickyBoundNodes.get(i));
