@@ -4,6 +4,9 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
+
+	"github.com/nsgo-dev/nsgo/internal/driver"
 )
 
 // A list's rows read a slice by index in their bindings, as the tutorials' do: rows that go must not run with an index past the slice's end.
@@ -215,5 +218,67 @@ func TestListSpareCellsTellReadersOutsideThem(t *testing.T) {
 	}
 	if (&Scope{}).Spare() {
 		t.Error("a scope outside any list is spare")
+	}
+}
+
+// An endless animation in a spare cell stops until the cell shows a row again, without its run seeing an end.
+func TestListSpareCellsSuspendEndlessAnimations(t *testing.T) {
+	var items *Signal[[]string]
+	runs := map[string]*AnimationRun{}
+	dones := map[string]int{}
+	h := newHost(t, Size{Width: 200, Height: 300}, func(cx *Scope) Node {
+		items = NewSignalFunc(cx, []string{"a", "b", "c"}, nil)
+		return List{Count: func() int { return len(items.Get()) }, Style: Style{FlexGrow: 1},
+			Row: func(cx *Scope, row ListRow) Node {
+				name := items.GetUntracked()[row.Index()]
+				turn := NewAnimatedValue(cx, 0)
+				runs[name] = cx.StartAnimation(ValueKeyframes(turn, KeyframeTiming{Duration: time.Second, Iterations: Forever}, Stops(0, 360)...),
+					func(bool) { dones[name]++ })
+				return View{Style: Style{Height: Pt(30)}, StyleFunc: func() Style { return Style{Animated: &AnimatedStyle{Rotate: turn}} }}
+			}}
+	})
+	ops := func(b *driver.MountBatch, kind driver.AnimationOpKind) []uint32 {
+		var ids []uint32
+		for _, it := range b.Items {
+			for _, op := range it.Animation() {
+				if op.Kind == kind {
+					ids = append(ids, op.ID)
+				}
+			}
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	h.commit()
+	b, c := runs["b"], runs["c"]
+	items.Set([]string{"a"})
+	stopped := ops(h.commit(), driver.AnimStop)
+	if want := []uint32{b.id, c.id}; !slices.Equal(stopped, want) {
+		t.Fatalf("stopped runs %v, want %v", stopped, want)
+	}
+	// The platform answers the stops; the runs wait on.
+	for _, id := range stopped {
+		h.tree.Dispatch(driver.Event{Kind: driver.EventAnimation, Count: id})
+	}
+	h.commit()
+	if len(dones) != 0 {
+		t.Fatalf("suspended runs ended: %v", dones)
+	}
+	items.Set([]string{"a", "b"})
+	started := ops(h.commit(), driver.AnimStart)
+	// The cell shown again runs its animation again; the other stays stopped.
+	shown, spare, spareName := b, c, "c"
+	if slices.Contains(started, c.id) {
+		shown, spare, spareName = c, b, "b"
+	}
+	if !slices.Equal(started, []uint32{shown.id}) {
+		t.Fatalf("started runs %v, want [%d]", started, shown.id)
+	}
+	// Stopping a suspended run ends it once.
+	spare.Stop()
+	spare.Stop()
+	h.commit()
+	if dones[spareName] != 1 || len(dones) != 1 {
+		t.Fatalf("dones = %v", dones)
 	}
 }

@@ -570,6 +570,7 @@ func (ln *listNode) spare(c *listCell) {
 		c.scope.rt.park(c.scope.park)
 		c.scope.park.spare.Set(true)
 	})
+	c.scope.tree().anim.suspend(c.scope)
 	ln.free = append(ln.free, c)
 }
 
@@ -611,6 +612,7 @@ func (ln *listNode) reuse(c *listCell, i int) {
 		c.scope.park.spare.Set(false)
 		c.pos.index.Set(i)
 	})
+	c.scope.tree().anim.resume(c.scope)
 }
 
 // freeFrom frees the cells of rows count and after.

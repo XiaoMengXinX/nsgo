@@ -1144,8 +1144,10 @@ type arun struct {
 	moved      bool
 }
 
-// endless reports whether an repeats forever: it holds a Loop of no
+// Endless reports whether an repeats forever: it holds a Loop of no
 // count.
+func Endless(an *Animation) bool { return endless(an) }
+
 func endless(an *Animation) bool {
 	if an.Kind == AnimationLoop && an.Iterations == 0 {
 		return true
