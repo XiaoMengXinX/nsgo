@@ -314,10 +314,12 @@ func (t *Tree) reclaimable(n *node, pinned map[*node]bool) bool {
 // came near a viewport and releases those that went far past it.
 func (t *Tree) syncCulled() {
 	defer t.flushPlaceholderAsks()
-	if t.views.off || !t.cull.dirty {
+	if t.views.off || !t.cull.dirty && len(t.cull.scrolled) == 0 {
 		return
 	}
+	full, moved := t.cull.dirty, t.cull.scrolled
 	t.cull.dirty = false
+	t.cull.scrolled = nil
 	t.settlePlaceholders()
 	var pinned map[*node]bool
 	pin := func(n *node) {
@@ -339,11 +341,21 @@ func (t *Tree) syncCulled() {
 	if t.focus != nil {
 		pin(t.focus)
 	}
-	// By index: a row the walk builds can add scroll views to t.scrolls.
-	for i := 0; i < len(t.scrolls); i++ {
-		s := t.scrolls[i]
+	walk := func(s *node) {
 		if !s.deleted && s.created && !s.hidden && !t.detached(s) && s.scroll != nil && !s.scroll.config.Zooms() {
 			t.cullWalk(s, s, pinned, Point{})
+		}
+	}
+	if full {
+		// By index: a row the walk builds can add scroll views to t.scrolls.
+		for i := 0; i < len(t.scrolls); i++ {
+			walk(t.scrolls[i])
+		}
+	} else {
+		// A scroll alone moves only the content of what scrolled: the
+		// windows of the other scroll views stay as they were.
+		for _, s := range moved {
+			walk(s)
 		}
 	}
 	t.scrolls = slices.DeleteFunc(t.scrolls, func(s *node) bool { return s.deleted })
@@ -399,10 +411,13 @@ func (t *Tree) cullWalk(p, scope *node, pinned map[*node]bool, origin Point) {
 // cullState is what the tree keeps for culling views out of sight: whether
 // a walk is due, the columns it noted, and the counts tests read.
 type cullState struct {
-	dirty   bool
-	cols    map[*node]*cullColumn
-	visited int // children the walks looked at
-	reclaim int // reclaimable walks made
+	dirty bool
+	// scrolled are the scroll views that moved since the last walk: when
+	// nothing else is dirty, only they are walked again.
+	scrolled []*node
+	cols     map[*node]*cullColumn
+	visited  int // children the walks looked at
+	reclaim  int // reclaimable walks made
 }
 
 // cullColumnMin is the fewest children a parent has for culling to note it

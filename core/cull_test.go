@@ -687,3 +687,29 @@ func TestCullColumnFallsBackForZeroSizedScroll(t *testing.T) {
 		}
 	}
 }
+
+// A scroll alone walks the scroll view that moved, not every other one on the surface.
+func TestScrollCullWalksOnlyTheScrollViewThatMoved(t *testing.T) {
+	h := newHost(t, Size{Width: 600, Height: 300}, func(cx *Scope) Node {
+		scroll := func(id string) Node {
+			rows := make([]Node, 200)
+			for i := range rows {
+				rows[i] = View{Style: Style{Height: Pt(30), FlexShrink: NoShrink}}
+			}
+			return Scroll{TestID: id, Style: Style{Width: Pt(200), Height: Pt(300)}, Children: rows}
+		}
+		return View{Style: Style{Direction: Row, Height: Pt(300)}, Children: []Node{scroll("a"), scroll("b"), scroll("c")}}
+	})
+	h.commit()
+	h.paced()
+	h.tree.cull.dirty = true
+	h.tree.cull.visited = 0
+	h.commit()
+	full := h.tree.cull.visited
+	h.tree.cull.visited = 0
+	h.tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: h.find("a").id, Point: Point{Y: 30}})
+	h.commit()
+	if moved := h.tree.cull.visited; moved == 0 || moved*2 > full {
+		t.Fatalf("a scroll of one of three scroll views visited %d views, a full walk %d", moved, full)
+	}
+}
