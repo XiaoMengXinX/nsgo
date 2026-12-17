@@ -951,7 +951,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         if (videoPictureInPicture != null) videoPictureInPicture.windowChanged();
         if (visibility != View.VISIBLE && hapticPatterns != null) hapticPatterns.stop();
         environment();
-        if (measuring && visibility == View.VISIBLE) startTicking();
+        if (visibility == View.VISIBLE) startTicking();
         if (primary != null) primary.overlays.visibility(this, visibility);
     }
 
@@ -5934,6 +5934,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
     private void startTicking() {
         if (ticking) return;
+        // A window out of sight shows no frame: animations and the app's
+        // frame requests wait until it shows again (onWindowVisibilityChanged).
+        if (isAttachedToWindow() && getWindowVisibility() != View.VISIBLE) return;
         ticking = true;
         Choreographer.getInstance().postFrameCallback(tick);
     }
