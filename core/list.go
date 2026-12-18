@@ -1295,12 +1295,18 @@ func (t *Tree) updateLists() bool {
 			clear(o.scroll.dependents)
 			o.scroll.dependents = o.scroll.dependents[:0]
 		}
+		if !l.deleted {
+			live = append(live, l)
+		}
 	}
+	// Finish compacting before a row mounts another list. It joins the
+	// next pass once layout has given it a viewport.
+	clear(t.lists[len(live):])
+	t.lists = live
 	for _, l := range t.lists {
-		if l.deleted {
+		if l.deleted { // an earlier list may have discarded this one's row
 			continue
 		}
-		live = append(live, l)
 		if t.detached(l) {
 			l.list.cmds = slices.DeleteFunc(l.list.cmds, func(c listCommand) bool { return c.transient })
 			continue
@@ -1312,8 +1318,6 @@ func (t *Tree) updateLists() bool {
 		}
 		changed = t.runListUpdate(l) || changed
 	}
-	clear(t.lists[len(live):]) // still in the array, which would keep the lists removed
-	t.lists = live
 	slices.SortStableFunc(parents, func(a, b *node) int { return a.list.depth - b.list.depth })
 	for _, l := range parents {
 		changed = t.runListUpdate(l) || changed
