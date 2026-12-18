@@ -320,16 +320,46 @@ final class Services {
     /** The permission an app installing packages asks for in its manifest. */
     private static final String INSTALL_PERMISSION = "android.permission.REQUEST_INSTALL_PACKAGES";
 
-    /**
-     * Hands the APK at path to the package installer, which reads it as
-     * name through a URI granted to it and asks the user to confirm; it
-     * returns what failed, "" once the installer starts.
-     */
-    static String installPackage(Context context, String path, String name) {
-        if (!asksFor(context, INSTALL_PERMISSION)) {
-            return "the app's manifest does not ask for " + INSTALL_PERMISSION
-                    + ": add it to nsgo.yaml's android.permissions, or an embedding app's manifest";
+    static final int INSTALL_REQUEST = 0x6e82;
+
+    /** Keep the verified package pending until Settings returns. Its result code
+     * varies across devices, so read the permission again before handing it off. */
+    static final class PackageInstall {
+        private Runnable pending;
+
+        void start(Context context, String path, String name, java.util.function.Consumer<String> done) {
+            if (!asksFor(context, INSTALL_PERMISSION)) {
+                done.accept("the app's manifest does not ask for " + INSTALL_PERMISSION
+                        + ": add it to nsgo.yaml's android.permissions, or an embedding app's manifest");
+                return;
+            }
+            if (pending != null) {
+                done.accept("another package is waiting for install permission");
+                return;
+            }
+            // Only the standalone host forwards this activity result.
+            if (!(context instanceof NsgoActivity) || context.getPackageManager().canRequestPackageInstalls()) {
+                done.accept(installPackage(context, path, name));
+                return;
+            }
+            pending = () -> done.accept(context.getPackageManager().canRequestPackageInstalls()
+                    ? installPackage(context, path, name) : "INSTALL_PERMISSION_DENIED");
+            try {
+                ((Activity) context).startActivityForResult(installSettingsIntent(context), INSTALL_REQUEST);
+            } catch (RuntimeException e) {
+                pending = null;
+                done.accept(String.valueOf(e.getMessage()));
+            }
         }
+
+        void settingsReturned() {
+            Runnable resume = pending;
+            pending = null;
+            if (resume != null) resume.run();
+        }
+    }
+
+    private static String installPackage(Context context, String path, String name) {
         String mime = "application/vnd.android.package-archive";
         Intent intent = new Intent(Intent.ACTION_VIEW);
         try {
@@ -340,6 +370,10 @@ final class Services {
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
+            // Prefer the system installer over third-party APK viewers.
+            List<android.content.pm.ResolveInfo> installers = context.getPackageManager().queryIntentActivities(
+                    intent, PackageManager.MATCH_DEFAULT_ONLY | PackageManager.MATCH_SYSTEM_ONLY);
+            if (installers.size() == 1) intent.setPackage(installers.get(0).activityInfo.packageName);
             context.startActivity(intent);
             return "";
         } catch (RuntimeException e) {
@@ -360,10 +394,14 @@ final class Services {
         return false;
     }
 
+    private static Intent installSettingsIntent(Context context) {
+        return new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:" + context.getPackageName()));
+    }
+
     /** Opens the setting that lets the app install packages; false when it cannot. */
     static boolean installSettings(Context context) {
-        Intent intent = new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                Uri.parse("package:" + context.getPackageName()));
+        Intent intent = installSettingsIntent(context);
         if (!(context instanceof Activity)) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             context.startActivity(intent);

@@ -2602,6 +2602,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private String forcedLanguage = "";
     private boolean hasForcedLanguage;
 
+    private final Services.PackageInstall packageInstall = new Services.PackageInstall();
+
     /** The pick the photo picker answers. */
     private Services.Pick pick;
 
@@ -2661,11 +2663,16 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     }
 
     /**
-     * Hears the activity's results: the photo picker's images, the camera
+     * Hears the activity's results: install permission, the photo picker's images, the camera
      * app's photo, and the documents UI's files, folders and saves.
      */
     public void activityResult(int request, int result, android.content.Intent data) {
-        (primary == null ? this : primary).playUpdates.activityResult(request);
+        NsgoView host = primary == null ? this : primary;
+        if (request == Services.INSTALL_REQUEST) {
+            host.packageInstall.settingsReturned();
+            return;
+        }
+        host.playUpdates.activityResult(request);
         if (request == Services.PHOTO_REQUEST) {
             photoResult(result);
             return;
@@ -5429,9 +5436,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 long count = in.readInt() & 0xffffffffL;
                 String path = Protocol.readString(in), name = Protocol.readString(in);
                 Context context = activity() != null ? activity() : getContext();
-                String error = Services.installPackage(context, path, name);
-                event(Protocol.EVENT_FILES, 0, count, 0, 0, error, 0, 0, 0, 0, 0, 0, 0, null, 0, 0, false, "",
-                        error.isEmpty());
+                (primary == null ? this : primary).packageInstall.start(context, path, name, error ->
+                        event(Protocol.EVENT_FILES, 0, count, 0, 0, error, 0, 0, 0, 0, 0, 0, 0, null, 0, 0, false, "",
+                                error.isEmpty()));
                 break;
             }
             case Protocol.ITEM_CAN_INSTALL_PACKAGES: {

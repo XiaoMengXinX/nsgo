@@ -1587,6 +1587,8 @@ func (cx *Scope) installPackage(f SharedFile, done func(bool, error)) {
 			done(ev.Finished, nil)
 		case driver.NoInstaller:
 			done(false, Unavailable(ev.Text))
+		case "INSTALL_PERMISSION_DENIED":
+			done(false, &Error{Code: CodeDenied, Message: "permission to install packages was not granted", Err: os.ErrPermission})
 		default:
 			done(false, errors.New(ev.Text))
 		}

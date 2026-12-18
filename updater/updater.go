@@ -372,7 +372,11 @@ func update(cx *core.Scope, u Update) {
 			return
 		}
 		install(app, func(app *core.Scope, err error) {
-			if err != nil {
+			if app.Env().OS() == core.OSAndroid && core.ErrorCode(err) == core.CodeDenied {
+				msgs := locales.For(app)
+				app.ShowAlert(core.AlertConfig{Title: msgs.InstallError(), Message: msgs.InstallPermission(),
+					Actions: []core.AlertAction{{Label: msgs.Ok(), Role: core.AlertDefault}}, Cancelable: true}, func(int) {})
+			} else if err != nil {
 				showInstallError(app, u)
 			}
 		})

@@ -88,6 +88,7 @@ const (
 	textUpdateError
 	textUpdateErrorMessage
 	textInstallError
+	textInstallPermission
 	textOpenPage
 	textOk
 	textUpdateDevelopment
@@ -104,6 +105,7 @@ var keyOfText = [numTexts]string{
 	"updateError",
 	"updateErrorMessage",
 	"installError",
+	"installPermission",
 	"openPage",
 	"ok",
 	"updateDevelopment",
@@ -111,27 +113,27 @@ var keyOfText = [numTexts]string{
 }
 
 // textsEn are the messages without arguments in en.
-var textsEn = i18n.NewTexts("UpdateLaterYou’re up to dateCan’t check for updatesSomething went wrong while checking for updates. Try again later.Can’t install the updateOpen PageOKThis is a development build. It does not update itself.This build is updated through its distribution channel, not this app.",
+var textsEn = i18n.NewTexts("UpdateLaterYou’re up to dateCan’t check for updatesSomething went wrong while checking for updates. Try again later.Can’t install the updateThe update has been downloaded. To install it, check for updates again and allow installs from this source in Settings.Open PageOKThis is a development build. It does not update itself.This build is updated through its distribution channel, not this app.",
 	[]uint16{
-		6, 5, 19, 25, 65, 26, 9, 2, 55, 69,
+		6, 5, 19, 25, 65, 26, 119, 9, 2, 55, 69,
 	})
 
 // textsJa are the messages without arguments in ja.
-var textsJa = i18n.NewTexts("アップデート後で最新の状態ですアップデートを確認できませんアップデートの確認中にエラーが発生しました。後でもう一度お試しください。アップデートをインストールできませんページを開くOKこれは開発ビルドのため、自動アップデートは行われません。このビルドは配布チャネル経由でアップデートされるため、アプリ内からはアップデートできません。",
+var textsJa = i18n.NewTexts("アップデート後で最新の状態ですアップデートを確認できませんアップデートの確認中にエラーが発生しました。後でもう一度お試しください。アップデートをインストールできませんアップデートはダウンロード済みです。もう一度アップデートを確認し、設定でこの提供元からのアプリのインストールを許可してください。ページを開くOKこれは開発ビルドのため、自動アップデートは行われません。このビルドは配布チャネル経由でアップデートされるため、アプリ内からはアップデートできません。",
 	[]uint16{
-		18, 6, 21, 42, 108, 54, 18, 2, 84, 138,
+		18, 6, 21, 42, 108, 54, 192, 18, 2, 84, 138,
 	})
 
 // textsZhHans are the messages without arguments in zh-Hans.
-var textsZhHans = i18n.NewTexts("更新稍后已是最新版本无法检查更新检查更新时出错，请稍后再试。无法安装更新打开页面好这是开发版本，不会自行更新。此版本由其分发渠道更新，无法在应用内更新。",
+var textsZhHans = i18n.NewTexts("更新稍后已是最新版本无法检查更新检查更新时出错，请稍后再试。无法安装更新更新包已下载。请再次检查更新，并在系统设置中允许从此来源安装应用。打开页面好这是开发版本，不会自行更新。此版本由其分发渠道更新，无法在应用内更新。",
 	[]uint16{
-		6, 6, 18, 18, 42, 18, 12, 3, 42, 63,
+		6, 6, 18, 18, 42, 18, 99, 12, 3, 42, 63,
 	})
 
 // textsZhHant are the messages without arguments in zh-Hant.
-var textsZhHant = i18n.NewTexts("更新稍後已是最新版本無法檢查更新檢查更新時發生錯誤，請稍後再試。無法安裝更新開啟頁面好這是開發版本，不會自行更新。此版本透過其發佈管道更新，無法在應用程式內更新。",
+var textsZhHant = i18n.NewTexts("更新稍後已是最新版本無法檢查更新檢查更新時發生錯誤，請稍後再試。無法安裝更新更新檔已下載。請再次檢查更新，並在系統設定中允許從這個來源安裝應用程式。開啟頁面好這是開發版本，不會自行更新。此版本透過其發佈管道更新，無法在應用程式內更新。",
 	[]uint16{
-		6, 6, 18, 18, 48, 18, 12, 3, 42, 72,
+		6, 6, 18, 18, 48, 18, 108, 12, 3, 42, 72,
 	})
 
 // texts returns the messages without arguments in lang, nil for a
@@ -581,6 +583,13 @@ func (msgs Messages) InstallErrorMessage(app string, version string) string {
 		}
 	}
 }
+
+// InstallPermission says "The update has been downloaded. To install it, check for updates again and allow installs from this source in Settings."
+// in the language the app shows under cx.
+func InstallPermission(cx *core.Scope) string { return textFor(cx, textInstallPermission) }
+
+// InstallPermission is the package's InstallPermission in the language of msgs.
+func (msgs Messages) InstallPermission() string { return msgs.text(textInstallPermission) }
 
 // OpenPage says "Open Page"
 // in the language the app shows under cx.

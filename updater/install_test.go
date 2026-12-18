@@ -337,3 +337,26 @@ func TestUpdateInstallsArchAndAppImagePackagesOnLinux(t *testing.T) {
 		})
 	}
 }
+
+func TestAndroidInstallPermissionKeepsDownload(t *testing.T) {
+	in := fakeDownload(t)
+	apk := signedNewer
+	apk.Download = "https://example.com/hello-1.1.apk"
+	app := startOn(t, driver.OSAndroid, apk)
+	app.InstallPackage = func(string) error { return errors.New("INSTALL_PERMISSION_DENIED") }
+	app.Press("text:Check")
+	app.Answer(0)
+	app.WaitUntil(5*time.Second, func() bool { return len(app.Alerts()) == 1 })
+	alert := app.Alerts()[0]
+	if !strings.Contains(alert.Message, "allow installs") || len(alert.Actions) != 1 {
+		t.Fatalf("permission alert: %+v", alert)
+	}
+	app.Answer(0)
+	app.InstallPackage = nil
+	app.Press("text:Check")
+	app.Answer(0)
+	app.WaitUntil(5*time.Second, func() bool { return len(app.Installs) == 2 })
+	if len(in.downloaded) != 1 || app.Installs[1].Path != in.downloaded[0] {
+		t.Errorf("downloads %v, installs %+v", in.downloaded, app.Installs)
+	}
+}

@@ -141,7 +141,9 @@ func ExitApp(cx *core.Scope) { cx.ExitApp() }
 // android.permissions; an embedding host's own manifest), or a failed
 // launch. That it started says nothing of whether the user installed
 // the package. Where the user has not let the app install packages
-// (CanInstallPackages), the installer sends them to the setting first.
+// (CanInstallPackages), a standalone app opens the setting and checks
+// again on return. Denial reports an error. An embedded app leaves
+// permission handling to the installer.
 // The installer reads the file through a content URI the runtime grants
 // it, so the app keeps it until the installer is done and deletes it
 // itself. Elsewhere it answers with an error. It never installs

@@ -29,6 +29,7 @@ installError:
 installErrorMessage:
   message: "{app} {version} couldn’t be downloaded or installed. You can get it from its page instead."
   description: The alert saying the newer version could not be installed, which names it and offers its page.
+installPermission: "The update has been downloaded. To install it, check for updates again and allow installs from this source in Settings."
 openPage:
   message: "Open Page"
   description: The button of the alert saying the newer version could not be installed, which opens its page in a browser.
