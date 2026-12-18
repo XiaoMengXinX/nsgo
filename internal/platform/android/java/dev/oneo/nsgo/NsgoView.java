@@ -474,12 +474,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
      */
     private final ViewTreeObserver.OnPreDrawListener backdropMoves = () -> {
         for (ViewGroup g : backdropAncestors) {
-            int moved = Backdrop.moved(g, backdropStateOf(g));
-            if (moved == Backdrop.REDRAW_ABOVE) {
-                redrawBackdropsWithin(g);
+            if (Backdrop.redrawMoved(g, backdropStateOf(g), backdropAncestors) == Backdrop.REDRAW_ABOVE) {
                 redrawBackdrops(g);
-            } else if (moved == Backdrop.REDRAW) {
-                g.invalidate();
             }
         }
         return true;
@@ -725,25 +721,6 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             ((ViewGroup) p).invalidate();
             if (p == this || Box.covers((View) p)) break;
             p = p.getParent();
-        }
-    }
-
-    /**
-     * Redraws the backdrop containers inside g. A container that brings back
-     * children it had culled, or that a cover stopped hiding, draws a new
-     * source, but the containers inside it keep blurring the one they
-     * recorded until they draw again.
-     */
-    private void redrawBackdropsWithin(ViewGroup g) {
-        for (ViewGroup d : backdropAncestors) {
-            if (d == g) continue;
-            for (ViewParent p = d.getParent(); p instanceof View; p = p.getParent()) {
-                if (p == g) {
-                    d.invalidate();
-                    break;
-                }
-                if (p == this) break;
-            }
         }
     }
 

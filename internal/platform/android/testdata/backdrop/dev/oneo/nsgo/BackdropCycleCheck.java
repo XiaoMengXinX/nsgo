@@ -82,6 +82,7 @@ public final class BackdropCycleCheck {
         testCoverAccountsForScrollOffset();
         testOffScreenUnclippedViewGroupChild();
         testBlurDrawsOnlyRowsNearIt();
+        testNestedBlurFollowsBar();
         testBlurFollowsWhatItWalkedInto();
         System.out.println("ok");
     }
@@ -948,6 +949,55 @@ public final class BackdropCycleCheck {
             header.invalidate();
             page.updateDisplayListIfDirty();
             if (moved(header, header.state)) throw new AssertionError(name + ": a redrawn bar must draw again");
+        }
+        Box.reset();
+    }
+
+    // A row leaves the bar's blur without crossing the smaller blur's own
+    // sampling bounds. The smaller blur still samples the bar's recording.
+    private static void testNestedBlurFollowsBar() {
+        Box.reset();
+        TestHost host = new TestHost();
+        ViewGroup window = new ViewGroup("window", 0, 0, 1000, 2000);
+        Container page = new Container("page", 0, 0, 1000, 2000, host);
+        Rows list = new Rows("list", 0, 0, 1000, 2000);
+        View row = new View("row", 0, 0, 1000, 60);
+        Container header = new Container("header", 0, 0, 1000, 160, host);
+        View bar = new View("bar", 0, 0, 1000, 160);
+        Container inner = new Container("inner", 0, 80, 1000, 60, host);
+        View button = new View("button", 0, 0, 1000, 60);
+        window.addView(page);
+        page.addView(list);
+        list.addView(row);
+        page.addView(header);
+        header.addView(bar);
+        header.addView(inner);
+        inner.addView(button);
+        host.specs.put(bar, new BackdropMath.Spec(null, 10f));
+        host.specs.put(button, new BackdropMath.Spec(null, 4f));
+        host.ancestors.add(page);
+        host.ancestors.add(header);
+        host.ancestors.add(inner);
+        page.updateDisplayListIfDirty();
+        RenderNode old = find(header.displayList, "nsgo-backdrop-blur", new IdentityHashMap<>());
+        if (!reaches(inner.displayList, old, new IdentityHashMap<>())
+                || !reaches(old, row.displayList, new IdentityHashMap<>())) {
+            throw new AssertionError("nested blur did not start with the row under the bar");
+        }
+
+        row.matrix.postTranslate(0, -200);
+        if (Backdrop.redrawMoved(header, header.state, java.util.Arrays.asList(page, header, inner)) != Backdrop.REDRAW
+                || page.isDirty()) {
+            throw new AssertionError("the bar should refresh without redrawing the page");
+        }
+        header.updateDisplayListIfDirty();
+        RenderNode current = find(header.displayList, "nsgo-backdrop-blur", new IdentityHashMap<>());
+        if (current == old || reaches(current, row.displayList, new IdentityHashMap<>())) {
+            throw new AssertionError("bar still draws the row that moved away");
+        }
+        if (!reaches(inner.displayList, current, new IdentityHashMap<>())
+                || reaches(inner.displayList, old, new IdentityHashMap<>())) {
+            throw new AssertionError("nested blur kept the previous bar recording");
         }
         Box.reset();
     }

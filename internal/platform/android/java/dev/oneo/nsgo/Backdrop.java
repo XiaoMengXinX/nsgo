@@ -105,6 +105,24 @@ final class Backdrop {
         return Build.VERSION.SDK_INT >= 31 && state != null ? Api31.moved(container, (Api31.State) state) : STILL;
     }
 
+    /** A nested blur can sample a bar's old RenderNode even when nothing
+     * crossed its own sampling bounds. Refresh it with the bar. */
+    static int redrawMoved(ViewGroup g, Object state, Iterable<ViewGroup> containers) {
+        int change = moved(g, state);
+        if (change == REDRAW_ABOVE || (change == REDRAW && ((Api31.State) state).nested)) {
+            for (ViewGroup child : containers) {
+                for (View v = child; v.getParent() instanceof ViewGroup; v = (ViewGroup) v.getParent()) {
+                    if (v.getParent() == g) {
+                        child.invalidate();
+                        break;
+                    }
+                }
+            }
+        }
+        if (change == REDRAW) g.invalidate();
+        return change;
+    }
+
     /** Draws container with its children's backdrop filters on hardware canvases from API 31; before it, on software canvases and when no child or descendant has a backdrop filter, it is cb.superDraw. */
     static void drawContainer(ViewGroup container, Canvas canvas, Host host, Callbacks cb, Object state) {
         if (Build.VERSION.SDK_INT < 31 || state == null) {
@@ -246,6 +264,8 @@ final class Backdrop {
             /** The source the containers above last handed down, which the container draws from when moved has it draw again alone. */
             Source retained;
             boolean alone;
+            /** A descendant received a source containing one of this container's blurs. */
+            boolean nested;
             final Path tempPath = new Path();
             final Rect tempBounds = new Rect();
             final RectF tempRect = new RectF();
@@ -387,6 +407,7 @@ final class Backdrop {
                 passed = state.retained;
             }
             state.alone = false;
+            state.nested = false;
             if (state.drawing) {
                 // Re-entrancy guard: prevent any infinite recursion.
                 cb.superDraw(canvas);
@@ -569,6 +590,7 @@ final class Backdrop {
                             Matrix toChildContent = new Matrix(parentToChild);
                             int csx = child.getScrollX(), csy = child.getScrollY();
                             if ((csx | csy) != 0) toChildContent.postTranslate(csx, csy);
+                            if (!state.culls.isEmpty()) state.nested = true;
                             host.setInherited(child, new Source(drawn, drawn.steps.size(), toChildContent, new RectF(accumBounds)));
                         }
                     }
