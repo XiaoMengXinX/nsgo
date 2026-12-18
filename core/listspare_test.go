@@ -331,3 +331,151 @@ func TestListSpareCellsResumeBeforeStopsAnswer(t *testing.T) {
 		t.Fatalf("stopping the resumed run sent stops %v, want [%d]", got, b.id)
 	}
 }
+
+func commitAnimations(h *host, anim *driver.Animator) {
+	for _, item := range h.commit().Items {
+		if item.Kind == driver.ItemAnimation {
+			anim.Apply(item.Animation())
+		}
+	}
+}
+
+// A value can interrupt a suspended loop, or one that has already resumed.
+func TestListSpareCellsInterruptLoop(t *testing.T) {
+	for _, op := range []string{"set", "stop", "replace", "resumed without callback"} {
+		t.Run(op, func(t *testing.T) {
+			var count *Signal[int]
+			var v *AnimatedValue
+			var answers []bool
+			h := newHost(t, Size{Width: 200, Height: 300}, func(cx *Scope) Node {
+				count = NewSignal(cx, 1)
+				return List{Count: count.Get, Style: Style{FlexGrow: 1}, Row: func(cx *Scope, _ ListRow) Node {
+					v = NewAnimatedValue(cx, 0)
+					var done func(bool)
+					if op != "resumed without callback" {
+						done = func(finished bool) { answers = append(answers, finished) }
+					}
+					cx.StartAnimation(Loop(Timing(v, 1, TimingConfig{Duration: time.Second}), 0), done)
+					return View{Style: Style{Height: Pt(30)}}
+				}}
+			})
+			anim := driver.NewAnimator(func(e driver.Event) { h.tree.Dispatch(e) })
+			show := func(n int) {
+				count.Set(n)
+				commitAnimations(h, anim)
+			}
+			show(1)
+			show(0)
+			switch op {
+			case "set":
+				v.Set(0.5)
+			case "stop":
+				v.Stop()
+			case "replace":
+				h.root.StartAnimation(Timing(v, 0.5, TimingConfig{Duration: time.Second}), nil)
+			default:
+				show(1)
+				v.Stop()
+				show(1)
+				show(0)
+			}
+			show(1)
+			anim.Step(time.Second)
+			anim.Step(2 * time.Second)
+			if anim.Running() {
+				t.Error("the interrupted loop restarted")
+			}
+			if op != "resumed without callback" && !slices.Equal(answers, []bool{false}) {
+				t.Errorf("done = %v, want [false]", answers)
+			}
+			if op == "set" || op == "replace" {
+				if x, _, _ := anim.Value(v.id); x != 0.5 {
+					t.Errorf("value = %g, want 0.5", x)
+				}
+			}
+		})
+	}
+}
+
+func TestListSpareCellsLoopStart(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		var count *Signal[int]
+		var v *AnimatedValue
+		var run *AnimationRun
+		h := newHost(t, Size{Width: 200, Height: 300}, func(cx *Scope) Node {
+			count = NewSignal(cx, 1)
+			return List{Count: count.Get, Style: Style{FlexGrow: 1}, Row: func(cx *Scope, _ ListRow) Node {
+				v = NewAnimatedValue(cx, 0.25)
+				loop := Loop
+				if keep {
+					loop = LoopOn
+				}
+				run = cx.StartAnimation(loop(Timing(v, 1, TimingConfig{Duration: time.Second}), 0), nil)
+				return View{Style: Style{Height: Pt(30)}}
+			}}
+		})
+		anim := driver.NewAnimator(func(e driver.Event) { h.tree.Dispatch(e) })
+		show := func(n int) {
+			count.Set(n)
+			commitAnimations(h, anim)
+		}
+		show(1)
+		anim.Step(time.Second)
+		anim.Step(1500 * time.Millisecond)
+		mid, _, _ := anim.Value(v.id)
+		if mid <= 0.25 || mid >= 1 {
+			t.Fatalf("loop did not advance: %g", mid)
+		}
+		show(0)
+		show(1)
+		want := 0.25
+		if keep {
+			want = mid
+		}
+		if x, _, _ := anim.Value(v.id); x != want {
+			t.Errorf("keep=%t: resumed at %g, want %g", keep, x, want)
+		}
+		run.Reset()
+		show(1)
+		if x, _, _ := anim.Value(v.id); x != 0.25 || anim.Running() {
+			t.Errorf("keep=%t: reset to %g, running=%t", keep, x, anim.Running())
+		}
+	}
+}
+
+func TestListSpareCellsNestedLoop(t *testing.T) {
+	var outer, inner *Signal[int]
+	var loaded *Signal[bool]
+	h := newHost(t, Size{Width: 200, Height: 300}, func(cx *Scope) Node {
+		loaded = NewSignal(cx, false)
+		outer, inner = NewSignal(cx, 1), NewSignal(cx, 1)
+		return List{Count: outer.Get, Style: Style{FlexGrow: 1}, Row: func(cx *Scope, _ ListRow) Node {
+			return Show{When: loaded.Get, Then: func(cx *Scope) Node {
+				return List{Count: inner.Get, Style: Style{Height: Pt(100)}, Row: func(cx *Scope, _ ListRow) Node {
+					v := NewAnimatedValue(cx, 0)
+					cx.StartAnimation(Loop(Timing(v, 1, TimingConfig{Duration: time.Second}), 0), nil)
+					return View{Style: Style{Height: Pt(30)}}
+				}}
+			}}
+		}}
+	})
+	anim := driver.NewAnimator(func(e driver.Event) { h.tree.Dispatch(e) })
+	check := func(want bool) {
+		t.Helper()
+		commitAnimations(h, anim)
+		if anim.Running() != want {
+			t.Fatalf("inner loop running = %t, want %t", anim.Running(), want)
+		}
+	}
+	check(false)
+	loaded.Set(true)
+	check(true)
+	inner.Set(0)
+	check(false)
+	outer.Set(0)
+	check(false)
+	outer.Set(1)
+	check(false)
+	inner.Set(1)
+	check(true)
+}
