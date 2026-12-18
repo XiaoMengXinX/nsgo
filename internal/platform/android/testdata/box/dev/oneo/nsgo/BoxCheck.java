@@ -258,6 +258,14 @@ public final class BoxCheck {
         check(Boolean.FALSE.equals(v.forcedOverlapping), "a fading view with outer shadows must not render through a layer");
         plain.apply(v, box);
         check(v.getHasOverlappingRendering(), "dropping the outer shadows restores the view's overlapping rendering");
+        Look outlined = plain.copy();
+        outlined.outline = new Look.Outline();
+        outlined.outline.width = 2f;
+        outlined.outline.offset = 2f;
+        outlined.outline.color = 0xff0000ff;
+        outlined.opacity = 0.5f;
+        outlined.apply(v, box);
+        check(Boolean.FALSE.equals(v.forcedOverlapping), "a fading view with an outline must not render through a layer");
     }
 
     private static View boxedView(Look look, Look applied) {

@@ -196,9 +196,9 @@ final class Look {
         if (!bg.sameLook(this)) {
             bg.decorate(this);
             // A view fading with an overlapping render is drawn through a
-            // layer of its bounds, which cuts off the shadows it draws
-            // outside them: fade each of its draws instead.
-            boolean flat = bg.castsOuter();
+            // layer of its bounds, which cuts off the shadows and outline it
+            // draws outside them: fade each of its draws instead.
+            boolean flat = bg.drawsOutside();
             if (flat != bg.flattened) {
                 bg.flattened = flat;
                 view.forceHasOverlappingRendering(!flat && view.hasOverlappingRendering());
