@@ -713,3 +713,49 @@ func TestScrollCullWalksOnlyTheScrollViewThatMoved(t *testing.T) {
 		t.Fatalf("a scroll of one of three scroll views visited %d views, a full walk %d", moved, full)
 	}
 }
+
+// A list's own scroll view is not culled against: scrolling it walks only the scroll views the full walk does, none here.
+func TestAListScrollDoesNotCullItsRows(t *testing.T) {
+	h := newHost(t, Size{Width: 200, Height: 300}, func(cx *Scope) Node {
+		return List{Count: func() int { return 1000 }, Style: Style{FlexGrow: 1}, TestID: "list",
+			Row: func(cx *Scope, row ListRow) Node {
+				return View{Style: Style{Height: Pt(30)}}
+			}}
+	})
+	h.commit()
+	h.paced()
+	list := h.find("list")
+	for y := Points(3); y <= 30; y += 3 {
+		h.tree.cull.visited = 0
+		h.tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: list.id, Point: Point{Y: y}})
+		h.commit()
+		if v := h.tree.cull.visited; v != 0 {
+			t.Fatalf("a list scroll to %v walked %d views, want none", y, v)
+		}
+	}
+}
+
+// Scrolling only an outer scroll view still makes the items of a scroll view nested in it that come into sight.
+func TestAnOuterScrollMakesTheNestedScrollItemsItBringsIntoSight(t *testing.T) {
+	h := newHost(t, Size{Width: 300, Height: 300}, func(cx *Scope) Node {
+		rows := make([]Node, 100)
+		for i := range rows {
+			rows[i] = View{Style: Style{Height: Pt(30), FlexShrink: NoShrink}}
+		}
+		items := make([]Node, 20)
+		for i := range items {
+			items[i] = View{TestID: "item " + strconv.Itoa(i), Style: Style{Width: Pt(100), Height: Pt(100), FlexShrink: NoShrink}}
+		}
+		rows[60] = Scroll{Horizontal: true, Style: Style{Height: Pt(100), FlexShrink: NoShrink}, Children: items}
+		return Scroll{TestID: "outer", Style: Style{Height: Pt(300)}, Children: rows}
+	})
+	h.commit()
+	h.paced()
+	if h.find("item 0").created {
+		t.Fatal("an item far below the outer viewport was made")
+	}
+	scrollTo(t, h, h.find("outer").id, 1700)
+	if !h.find("item 0").created || !h.find("item 1").created {
+		t.Fatal("scrolling the outer view did not make the nested items it brought into sight")
+	}
+}

@@ -1497,8 +1497,12 @@ func (t *Tree) scrollTo(n *node, p Point, animated bool) {
 	}
 }
 
-// cullScrolled notes that scroll view n moved, for the next walk.
+// cullScrolled notes that scroll view n moved, for the next walk. A list's own scroll view is not one the walk culls, as frames alone do not say what of a list shows, so it walks every scroll view as before: those in its rows move with it.
 func (t *Tree) cullScrolled(n *node) {
+	if n.list != nil {
+		t.cull.dirty = true
+		return
+	}
 	if t.cull.dirty || slices.Contains(t.cull.scrolled, n) {
 		return
 	}
