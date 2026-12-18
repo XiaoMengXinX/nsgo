@@ -3170,6 +3170,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             int width = nearest ? Integer.MAX_VALUE : (lp != null && lp.width > 0 ? lp.width : screen.widthPixels);
             int height = nearest ? Integer.MAX_VALUE : (lp != null && lp.height > 0 ? lp.height : screen.heightPixels);
             decoder.execute(() -> {
+                if (n.image.request != request) return;
                 ImageNode.Decoded image = ImageNode.decodeDrawable(getContext(), encoded, scale, width, height, still);
                 ui.post(() -> {
                     if (nodes.get(id) != n || n.image.request != request) return;
@@ -4894,6 +4895,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 // bitmaps. A view inside one fading out goes with it.
                 if (n.modal >= 0) n.view.animate().cancel();
                 if (!vanish(n) && !inGhost(n.view)) detach(n.view);
+                if (n.image != null) n.image.request++; // retire queued decodes
                 nodes.remove(n.id);
                 gestures.forget(n);
                 if (wheelScroll.activeNode() == n.id) {

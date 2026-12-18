@@ -40,7 +40,7 @@ class ImageNode extends FrameLayout {
     private final ImageView placeholder, source;
     private FrameVisibility animated;
     /** The request whose bitmaps the node shows. */
-    int request;
+    volatile int request;
     boolean nearest;
     boolean still;
     /** Whether the request's source is shown, which the placeholder then stays under. */
@@ -364,7 +364,7 @@ class ImageNode extends FrameLayout {
     static Decoded decodeDrawable(Context context, Encoded data, float scale, int width, int height, boolean still) {
         Decoded d = new Decoded();
         try {
-            if (!still && animatable(data.head(12))) {
+            if (!still && animatable(data.head(21))) {
                 try {
                     Drawable drawable = ImageDecoder.decodeDrawable(data.source(),
                             (decoder, info, src) -> {
@@ -397,11 +397,13 @@ class ImageNode extends FrameLayout {
         }
     }
 
-    /** Whether data is a GIF or a WebP, which may be animated. */
+    /** WebP animation requires the VP8X chunk and its animation bit. */
     private static boolean animatable(byte[] data) {
         boolean gif = data.length >= 6 && data[0] == 'G' && data[1] == 'I' && data[2] == 'F' && data[3] == '8';
-        boolean webp = data.length >= 12 && data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F'
-                && data[8] == 'W' && data[9] == 'E' && data[10] == 'B' && data[11] == 'P';
+        boolean webp = data.length >= 21 && data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F'
+                && data[8] == 'W' && data[9] == 'E' && data[10] == 'B' && data[11] == 'P'
+                && data[12] == 'V' && data[13] == 'P' && data[14] == '8' && data[15] == 'X'
+                && (data[20] & 0x02) != 0;
         return gif || webp;
     }
 
