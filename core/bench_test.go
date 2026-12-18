@@ -211,6 +211,43 @@ func BenchmarkListScroll(b *testing.B) {
 	})
 }
 
+// BenchmarkSiblingListScroll scrolls one tab while the others keep their
+// rows mounted outside the viewport.
+func BenchmarkSiblingListScroll(b *testing.B) {
+	for _, count := range []int{1, 4, 12} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			var active Ref
+			tree := benchTree(b, Size{Width: 360, Height: 700}, func(*Scope) Node {
+				var tabs Group
+				for i := range count {
+					style := Style{Position: Absolute, Top: Pt(0), Left: Pt(0), Bottom: Pt(0), Right: Pt(0)}
+					list := List{
+						Style: Style{FlexGrow: 1}, EstimatedSize: 100,
+						Count:   func() int { return 1000 },
+						RowType: func(i int) any { return i % 3 },
+						Row: func(cx *Scope, r ListRow) Node {
+							return View{Style: Style{Height: Pt(100)}, Children: []Node{
+								Text{ContentFunc: func() string { return fmt.Sprint(r.Index()) }},
+							}}
+						},
+					}
+					if i == 0 {
+						list.Ref = &active
+					} else {
+						style.Visibility, style.Left, style.Right = VisibilityHidden, Pct(100), Pct(-100)
+					}
+					tabs = append(tabs, View{Style: style, Children: []Node{list}})
+				}
+				return tabs
+			})
+			commitEach(b, tree, func(i int) {
+				y := Points((i + 1) % 6000 * 10)
+				tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: active.n.id, Point: Point{Y: y}})
+			})
+		})
+	}
+}
+
 // BenchmarkHoverToggle compares toggling visual-only hover state on a 100-card grid:
 // Signal+StyleFunc (Go commit), declarative Hover (Go commit), and main-thread InteractionLook.Apply.
 func BenchmarkHoverToggle(b *testing.B) {

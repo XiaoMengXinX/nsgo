@@ -753,14 +753,16 @@ func (t *Tree) updateList(v *node) bool {
 		if c.node.layoutDirty || c.node.frame.Size == (Size{}) {
 			continue
 		}
-		ln.measured = append(ln.measured, measuredItem{index: i, size: ln.main(c.node.frame.Size)})
+		if size := ln.main(c.node.frame.Size); size != st.sizes[i] {
+			ln.measured = append(ln.measured, measuredItem{index: i, size: size})
+		}
 	}
 	var extras [3]Points
 	var hasExtra [3]bool
 	for kind, c := range ln.extras {
 		if c != nil && !c.layoutDirty {
 			extras[kind] = ln.main(c.frame.Size)
-			hasExtra[kind] = true
+			hasExtra[kind] = extras[kind] != st.extras[kind].size
 		}
 	}
 	anchor := st.measureBatch(ln.measured, extras, hasExtra)
@@ -902,11 +904,23 @@ func (t *Tree) updateList(v *node) bool {
 	wanted := func(i int) bool {
 		return ok && i >= first && i <= last || slices.Contains(stickies, i) || slices.Contains(held, i)
 	}
+	spares := len(ln.free)
 	for i, c := range ln.byIndex {
 		if !wanted(i) || (ln.spec.RowType != nil && i < count && ln.rowType(i) != c.rowType) {
 			delete(ln.byIndex, i)
 			ln.spare(c)
 		}
+	}
+	// A scroll often leaves the same rows in the window, here and in
+	// sibling lists. After recycling, an exact fit needs no binding or
+	// placement. RowType can change independently of Count and Key.
+	sameLayout := !v.dirty && !v.dirtyKids && len(ln.measured) == 0 && hasExtra == [3]bool{} && !ln.spec.FitCross
+	sameRows := ok && len(ln.byIndex) == last-first+1 && len(ln.free) == spares &&
+		len(held) == 0 && len(st.sticky) == 0 && len(ln.waiting) == 0
+	if sameLayout && sameRows && !changed && !st.parent && anchor == 0 {
+		t.loadMore(ln, v)
+		t.reportViewable(ln)
+		return false
 	}
 	bind := func(i int) {
 		if _, has := ln.byIndex[i]; has || i >= count {

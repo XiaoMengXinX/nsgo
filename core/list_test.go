@@ -509,6 +509,27 @@ func TestListReportsViewableItems(t *testing.T) {
 	}
 }
 
+func TestListScrollWithinBoundRows(t *testing.T) {
+	var loads int
+	var visible []core.ViewToken
+	a := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return core.List{TestID: "list", Style: core.Style{Height: core.Pt(200)},
+			Count: func() int { return 5 }, EstimatedSize: 100, Row: rows(fixed(100)),
+			LoadMoreThreshold: 0.75, OnLoadMore: func() { loads++ },
+			ViewabilityConfig:     core.ViewabilityConfig{ItemVisiblePercentThreshold: 60},
+			OnViewableItemsChange: func(v core.ViewableItems) { visible = v.Viewable }}
+	})
+	// All five rows stay bound while the viewport crosses both thresholds.
+	a.ScrollTo("id:list", core.Point{Y: 125})
+	if loads != 0 || len(visible) != 2 || visible[0].Index != 1 {
+		t.Fatalf("before crossing: %d loads, visible %v", loads, visible)
+	}
+	a.ScrollTo("id:list", core.Point{Y: 175})
+	if loads != 1 || len(visible) != 2 || visible[0].Index != 2 {
+		t.Fatalf("after crossing: %d loads, visible %v", loads, visible)
+	}
+}
+
 func TestListRefreshesAndPassesScrollProps(t *testing.T) {
 	var refreshing *core.Signal[bool]
 	var drags int
