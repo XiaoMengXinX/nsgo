@@ -101,4 +101,8 @@ public class ViewGroup extends View implements ViewParent {
         }
         return handled;
     }
+
+    protected boolean drawChild(android.graphics.Canvas canvas, View child, long drawingTime) {
+        return false;
+    }
 }

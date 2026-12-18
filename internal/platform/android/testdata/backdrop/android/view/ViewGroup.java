@@ -37,6 +37,8 @@ public class ViewGroup extends View {
 
     public boolean getClipChildren() { return clipChildren; }
 
+    public boolean getClipToPadding() { return true; }
+
     @Override
     public void draw(Canvas canvas) {
         super.draw(canvas);

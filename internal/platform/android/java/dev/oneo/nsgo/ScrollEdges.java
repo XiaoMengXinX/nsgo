@@ -64,6 +64,11 @@ final class ScrollEdges extends FrameLayout {
         drawDecorated(canvas);
     }
 
+    /** The callbacks a blur draws this view child by child with, null while its edges draw over its children. */
+    Backdrop.Callbacks backdropDescent() {
+        return hasEdges ? null : backdropCallbacks;
+    }
+
     private void drawDecorated(Canvas canvas) {
         // Box keeps the outer shadows and outline outside the content clip.
         int save = Box.begin(canvas, this);

@@ -50,11 +50,18 @@ public final class BackdropCycleCheck {
         @Override public BackdropMath.Spec backdrop(View child) { return specs.get(child); }
         @Override public Box backdropBox(View child) { return null; }
         @Override public boolean hasBackdropDescendant(View child) { return ancestors.contains(child); }
+        @Override public Backdrop.Callbacks descent(View child) {
+            return child instanceof Rows ? ((Rows) child).callbacks : null;
+        }
         @Override public void setInherited(View child, Object source) {
             if (child instanceof Container) {
                 Backdrop.setInherited(((Container) child).state, source);
             }
         }
+    }
+
+    private static boolean moved(ViewGroup container, Object state) {
+        return Backdrop.moved(container, state) != Backdrop.STILL;
     }
 
     public static void main(String[] args) {
@@ -73,6 +80,7 @@ public final class BackdropCycleCheck {
         testGlassInChildCoordinates();
         testCoverAccountsForScrollOffset();
         testOffScreenUnclippedViewGroupChild();
+        testBlurDrawsOnlyRowsNearIt();
         System.out.println("ok");
     }
 
@@ -359,9 +367,9 @@ public final class BackdropCycleCheck {
             if (!reaches(root, list.displayList, new IdentityHashMap<>())) {
                 throw new AssertionError(name + ": the shown page lost its list");
             }
-            if (Backdrop.moved(row, row.state)) throw new AssertionError(name + ": an unmoved row must draw again");
+            if (moved(row, row.state)) throw new AssertionError(name + ": an unmoved row must draw again");
             row.matrix.postTranslate(300, 0);
-            if (!Backdrop.moved(row, row.state)) {
+            if (!moved(row, row.state)) {
                 throw new AssertionError(name + ": the row moved the left page on screen and keeps it left out");
             }
         }
@@ -386,9 +394,9 @@ public final class BackdropCycleCheck {
         Box.covering.add(page);
 
         stack.updateDisplayListIfDirty();
-        if (Backdrop.moved(stack, stack.state)) throw new AssertionError("cover: an unmoved stack must draw again");
+        if (moved(stack, stack.state)) throw new AssertionError("cover: an unmoved stack must draw again");
         page.matrix.postTranslate(40, 0);
-        if (!Backdrop.moved(stack, stack.state)) {
+        if (!moved(stack, stack.state)) {
             throw new AssertionError("cover: the top page moved and the page under it stays undrawn");
         }
         Box.reset();
@@ -480,13 +488,13 @@ public final class BackdropCycleCheck {
             else if (mode == 1) stack.visibility = View.INVISIBLE;
             else window.visibility = View.GONE;
             page.matrix.postTranslate(40, 0);
-            if (Backdrop.moved(stack, stack.state)) {
+            if (moved(stack, stack.state)) {
                 throw new AssertionError("hidden mode " + mode + ": moved() must not invalidate hidden container");
             }
             // Even if made visible again without redraw, stale cover was cleared.
             stack.visibility = View.VISIBLE;
             window.visibility = View.VISIBLE;
-            if (Backdrop.moved(stack, stack.state)) {
+            if (moved(stack, stack.state)) {
                 throw new AssertionError("hidden mode " + mode + ": stale cover was not cleared");
             }
             Box.reset();
@@ -510,11 +518,11 @@ public final class BackdropCycleCheck {
             stack.updateDisplayListIfDirty();
             stack.width = 0;
             page.matrix.postTranslate(40, 0);
-            if (Backdrop.moved(stack, stack.state)) {
+            if (moved(stack, stack.state)) {
                 throw new AssertionError("zero-size: moved() must not invalidate collapsed container");
             }
             stack.width = 1000;
-            if (Backdrop.moved(stack, stack.state)) {
+            if (moved(stack, stack.state)) {
                 throw new AssertionError("zero-size: stale cover was not cleared");
             }
             Box.reset();
@@ -558,7 +566,7 @@ public final class BackdropCycleCheck {
                 host.ancestors.add(stack);
             }
             page.matrix.postTranslate(40, 0);
-            if (Backdrop.moved(stack, stack.state)) {
+            if (moved(stack, stack.state)) {
                 throw new AssertionError("early return " + kind + ": stale cover survived drawContainer");
             }
             Box.reset();
@@ -582,11 +590,11 @@ public final class BackdropCycleCheck {
 
             row.updateDisplayListIfDirty();
             window.matrix.setScale(0f, 1f);
-            if (!Backdrop.moved(row, row.state)) {
+            if (!moved(row, row.state)) {
                 throw new AssertionError("singular matrix: expected first moved() to invalidate once");
             }
             // If row cannot draw while ancestor has scale 0, subsequent frames must not keep invalidating.
-            if (Backdrop.moved(row, row.state)) {
+            if (moved(row, row.state)) {
                 throw new AssertionError("singular matrix: repeated moved() would loop invalidate() every frame");
             }
             Box.reset();
@@ -695,11 +703,11 @@ public final class BackdropCycleCheck {
                         + (underDrawn ? "drawn while covered" : "dropped while exposed by scroll"));
             }
             if (aligned) {
-                if (Backdrop.moved(stack, stack.state)) {
+                if (moved(stack, stack.state)) {
                     throw new AssertionError("scroll cover: unmoved scrolled stack reported moved");
                 }
                 stack.scrollX = 550;
-                if (!Backdrop.moved(stack, stack.state)) {
+                if (!moved(stack, stack.state)) {
                     throw new AssertionError("scroll cover: scroll exposing edge did not trigger redraw");
                 }
             }
@@ -743,6 +751,104 @@ public final class BackdropCycleCheck {
             if (drawn != wantDrawn) {
                 throw new AssertionError("offscreen group mode " + mode + ": drawn = " + drawn + ", want " + wantDrawn);
             }
+        }
+        Box.reset();
+    }
+
+    /** A scroll view's content that draws as drawContainer does, so a blur may draw it row by row. */
+    private static final class Rows extends ViewGroup {
+        final Backdrop.Callbacks callbacks = new Backdrop.Callbacks() {
+            @Override public void superDraw(Canvas canvas) { Rows.super.draw(canvas); }
+            @Override public boolean drawChild(Canvas canvas, View child, long drawingTime) {
+                return Rows.super.drawChild(canvas, child, drawingTime);
+            }
+            @Override public void superOnDrawForeground(Canvas canvas) { Rows.super.onDrawForeground(canvas); }
+        };
+
+        Rows(String tag, int left, int top, int width, int height) {
+            super(tag, left, top, width, height);
+        }
+    }
+
+    /**
+     * A bar over a long list blurs only the rows near it; the list keeps
+     * drawing every row on screen. Once the list scrolls or a row moves
+     * near the bar, the container holding the bar reports it must draw
+     * again.
+     */
+    private static void testBlurDrawsOnlyRowsNearIt() {
+        Box.reset();
+        TestHost host = new TestHost();
+        ViewGroup window = new ViewGroup("window", 0, 0, 1000, 2000);
+        Container page = new Container("page", 0, 0, 1000, 2000, host);
+        Rows list = new Rows("list", 0, 0, 1000, 2000);
+        list.clipChildren = false;
+        View[] rows = new View[10];
+        for (int i = 0; i < rows.length; i++) {
+            rows[i] = new View("row-" + i, 0, i * 200, 1000, 200);
+            list.addView(rows[i]);
+        }
+        Container header = new Container("header", 0, 0, 1000, 150, host);
+        View bar = new View("bar", 0, 0, 1000, 150);
+        header.addView(bar);
+        page.addView(list);
+        page.addView(header);
+        window.addView(page);
+        host.specs.put(bar, new BackdropMath.Spec(null, 10f));
+        host.ancestors.add(page);
+        host.ancestors.add(header);
+
+        RenderNode root = page.updateDisplayListIfDirty();
+        verifyAcyclic("near rows", root);
+        RenderNode blur = find(root, "nsgo-backdrop-blur", new IdentityHashMap<>());
+        if (blur == null) throw new AssertionError("near rows: no blur recorded");
+        // The bar spans 0-150 and its blur reads 30 pixels past it.
+        if (!reaches(blur, rows[0].displayList, new IdentityHashMap<>())) {
+            throw new AssertionError("near rows: the row under the bar is missing from its blur");
+        }
+        for (int i = 1; i < rows.length; i++) {
+            if (reaches(blur, rows[i].displayList, new IdentityHashMap<>())) {
+                throw new AssertionError("near rows: the blur draws row " + i + ", far from the bar");
+            }
+        }
+        if (reaches(blur, list.displayList, new IdentityHashMap<>())) {
+            throw new AssertionError("near rows: the blur draws the whole list");
+        }
+        for (View row : rows) {
+            if (!reaches(root, row.displayList, new IdentityHashMap<>())) {
+                throw new AssertionError("near rows: the list lost " + row.tag);
+            }
+        }
+        if (moved(header, header.state)) throw new AssertionError("near rows: an unmoved list must draw again");
+
+        list.scrollY = 300;
+        if (Backdrop.moved(header, header.state) != Backdrop.REDRAW) {
+            throw new AssertionError("near rows: the list scrolled and the bar does not draw its blur again alone");
+        }
+        // The bar draws again alone, from what the page last handed it.
+        header.invalidate();
+        RenderNode alone = header.updateDisplayListIfDirty();
+        verifyAcyclic("near rows alone", alone);
+        RenderNode scrolledBlur = find(alone, "nsgo-backdrop-blur", new IdentityHashMap<>());
+        if (scrolledBlur == null || !reaches(scrolledBlur, rows[1].displayList, new IdentityHashMap<>())
+                || reaches(scrolledBlur, rows[0].displayList, new IdentityHashMap<>())) {
+            throw new AssertionError("near rows: the bar drawn alone does not blur the rows scrolled under it");
+        }
+        if (moved(header, header.state)) throw new AssertionError("near rows: a redrawn bar must draw again");
+        header.matrix.postTranslate(0, 40);
+        if (Backdrop.moved(header, header.state) != Backdrop.REDRAW_ABOVE) {
+            throw new AssertionError("near rows: the bar moved over the page and draws alone from where it was");
+        }
+        header.matrix.postTranslate(0, -40);
+        list.scrollY = 0;
+        list.invalidate();
+        page.invalidate();
+        header.invalidate();
+        page.updateDisplayListIfDirty();
+        if (moved(header, header.state)) throw new AssertionError("near rows: a redrawn bar must draw again");
+        rows[5].matrix.postTranslate(0, -950);
+        if (!moved(header, header.state)) {
+            throw new AssertionError("near rows: a row moved under the bar and its blur leaves it out");
         }
         Box.reset();
     }

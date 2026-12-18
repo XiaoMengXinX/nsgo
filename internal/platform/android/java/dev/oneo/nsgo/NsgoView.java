@@ -214,6 +214,25 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         }
 
         @Override
+        public Backdrop.Callbacks descent(View child) {
+            if (child instanceof Group) return ((Group) child).effect == null ? ((Group) child).backdropCallbacks : null;
+            if (child instanceof Content) return ((Content) child).backdropCallbacks;
+            if (child instanceof Layer) return ((Layer) child).backdropCallbacks;
+            if (child instanceof ScrollEdges) return ((ScrollEdges) child).backdropDescent();
+            if (child instanceof Scrolling.Scroller && ((Scrolling.Scroller) child).drawsPlainly()) {
+                Scrolling.Scroller scroller = (Scrolling.Scroller) child;
+                return new Backdrop.Callbacks() {
+                    @Override public void superDraw(Canvas canvas) { child.draw(canvas); }
+                    @Override public boolean drawChild(Canvas canvas, View c, long drawingTime) {
+                        return scroller.drawChildPlainly(canvas, c, drawingTime);
+                    }
+                    @Override public void superOnDrawForeground(Canvas canvas) { child.onDrawForeground(canvas); }
+                };
+            }
+            return null;
+        }
+
+        @Override
         public void setInherited(View child, Object source) {
             Object state = backdropStateOf(child);
             if (state != null) {
@@ -454,9 +473,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
      */
     private final ViewTreeObserver.OnPreDrawListener backdropMoves = () -> {
         for (ViewGroup g : backdropAncestors) {
-            if (Backdrop.moved(g, backdropStateOf(g))) {
+            int moved = Backdrop.moved(g, backdropStateOf(g));
+            if (moved == Backdrop.REDRAW_ABOVE) {
                 redrawBackdropsWithin(g);
                 redrawBackdrops(g);
+            } else if (moved == Backdrop.REDRAW) {
+                g.invalidate();
             }
         }
         return true;

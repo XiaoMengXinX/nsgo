@@ -86,4 +86,10 @@ public class Matrix {
         dst.set(Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1));
         return true;
     }
+
+    public void getValues(float[] values) {
+        values[0] = sx; values[1] = 0; values[2] = tx;
+        values[3] = 0; values[4] = sy; values[5] = ty;
+        values[6] = 0; values[7] = 0; values[8] = 1;
+    }
 }

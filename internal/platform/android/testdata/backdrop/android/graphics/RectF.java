@@ -49,4 +49,16 @@ public class RectF {
         this.right = Math.max(this.right, right);
         this.bottom = Math.max(this.bottom, bottom);
     }
+
+    public boolean contains(RectF r) {
+        return left < right && top < bottom && left <= r.left && top <= r.top && right >= r.right && bottom >= r.bottom;
+    }
+
+    public static boolean intersects(RectF a, RectF b) {
+        return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    }
+
+    public final float width() { return right - left; }
+
+    public final float height() { return bottom - top; }
 }

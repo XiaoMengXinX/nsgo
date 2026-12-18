@@ -15,9 +15,11 @@ import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
+import java.util.ArrayList;
+import java.util.Arrays;
 
 /**
- * Draws views' BackdropFilters from Android 12 (API 31) through hardware RenderNodes and RenderEffects: each container holding a backdrop-filtered child or descendant records what it drew before that child into a RenderNode, runs the child's blur and color matrix RenderEffect over a padded region of it, and draws the result clipped to the child's rounded box before the child itself.
+ * Draws views' BackdropFilters from Android 12 (API 31) through hardware RenderNodes and RenderEffects: each container holding a backdrop-filtered child or descendant notes what it drew before that child, draws again into a RenderNode only what of it lies near the child, runs the child's blur and color matrix RenderEffect over a padded region of that, and draws the result clipped to the child's rounded box before the child itself.
  *
  * Every RenderNode and RenderEffect reference lives in Api31, so earlier versions never resolve those classes and draw the view's own background alone.
  */
@@ -34,6 +36,14 @@ final class Backdrop {
         boolean hasBackdropDescendant(View child);
 
         void setInherited(View child, Object source);
+
+        /**
+         * The callbacks drawing child's children and foreground, so a blur
+         * can draw child child by child, keeping only the children near its
+         * region, as drawContainer draws it; null when child draws more than
+         * its box, background, children and foreground, such as edge effects.
+         */
+        Callbacks descent(View child);
     }
 
     /** Hooks back into the ViewGroup's own super drawing methods. */
@@ -80,14 +90,19 @@ final class Backdrop {
         }
     }
 
+    /** What moved answers: the container's last draw still holds, it must draw again, or it and the containers above it, which hand it what lies behind it, must. */
+    static final int STILL = 0, REDRAW = 1, REDRAW_ABOVE = 2;
+
     /**
-     * Whether container must draw again to show what its last draw left out:
-     * the child it started from no longer hides those under it, or a child
-     * left out off screen has come on screen, as when the container or an
-     * ancestor moved without redrawing it.
+     * Whether container must draw again to show what its last draw left out,
+     * as when the container or an ancestor moved without redrawing it: the
+     * child it started from no longer hides those under it, or a child left
+     * out off screen has come on screen, with the containers above it; or
+     * what its blurs drew of what lies behind them moved, alone when it
+     * still lies where the containers above it handed it down.
      */
-    static boolean moved(ViewGroup container, Object state) {
-        return Build.VERSION.SDK_INT >= 31 && state != null && Api31.moved(container, (Api31.State) state);
+    static int moved(ViewGroup container, Object state) {
+        return Build.VERSION.SDK_INT >= 31 && state != null ? Api31.moved(container, (Api31.State) state) : STILL;
     }
 
     /** Draws container with its children's backdrop filters on hardware canvases from API 31; before it, on software canvases and when no child or descendant has a backdrop filter, it is cb.superDraw. */
@@ -108,31 +123,138 @@ final class Backdrop {
     private static final class Api31 {
         private Api31() {}
 
-        /** What an ancestor drew before a descendant container, in node's coordinate space. */
-        static final class Source {
+        /**
+         * What a container drew, step by step: what its ancestors drew before
+         * it (a Source), its background (BACKGROUND), its children (Views)
+         * and the blurs it drew for its backdrop children (Blurs), in its
+         * content coordinates.
+         */
+        static final class Drawn {
+            final ViewGroup container;
+            final Host host;
+            final Callbacks cb;
+            final long drawingTime;
+            final ArrayList<Object> steps = new ArrayList<>();
+
+            Drawn(ViewGroup container, Host host, Callbacks cb, long drawingTime) {
+                this.container = container;
+                this.host = host;
+                this.cb = cb;
+                this.drawingTime = drawingTime;
+            }
+        }
+
+        static final Object BACKGROUND = new Object();
+
+        /** A blur drawn for a backdrop child, clipped to its box, as drawClippedBlur draws it. */
+        static final class Blur {
+            final View child;
+            final Box box;
+            final Matrix childToParent, parentToChild;
             final RenderNode node;
-            /** Maps node's coordinate space into the receiving container's content space. */
+            final int left, top;
+
+            Blur(View child, Box box, Matrix childToParent, Matrix parentToChild, RenderNode node, int left, int top) {
+                this.child = child;
+                this.box = box;
+                this.childToParent = childToParent;
+                this.parentToChild = parentToChild;
+                this.node = node;
+                this.left = left;
+                this.top = top;
+            }
+        }
+
+        /** What an ancestor drew before a descendant container: the first count steps of drawn. */
+        static final class Source {
+            final Drawn drawn;
+            final int count;
+            /** Maps drawn's content space into the receiving container's content space. */
             final Matrix toLocal;
-            /** Valid drawn bounds of node, in node's coordinate space. */
+            /** Valid drawn bounds of drawn, in drawn's content space. */
             final RectF bounds;
 
-            Source(RenderNode node, Matrix toLocal, RectF bounds) {
-                this.node = node;
+            Source(Drawn drawn, int count, Matrix toLocal, RectF bounds) {
+                this.drawn = drawn;
+                this.count = count;
                 this.toLocal = toLocal;
                 this.bounds = bounds;
+            }
+        }
+
+        /**
+         * A blur's source: the steps of drawn it draws again, keeping what
+         * lies near region, and the decisions and positions that took, which
+         * moved compares with the views' current ones.
+         */
+        static final class Cull {
+            final Drawn drawn;
+            final int count;
+            final RectF region;
+            float[] noted;
+
+            Cull(Drawn drawn, int count, RectF region) {
+                this.drawn = drawn;
+                this.count = count;
+                this.region = region;
+            }
+
+            void draw(Canvas canvas) {
+                Notes notes = new Notes(null);
+                drawSteps(canvas, drawn, count, region, notes);
+                noted = Arrays.copyOf(notes.values, notes.n);
+            }
+
+            /** Whether the views now give the decisions and positions draw took (STILL), or others (REDRAW), or the sources handed down no longer lie where they were (REDRAW_ABOVE). */
+            int stale() {
+                Notes notes = new Notes(noted);
+                drawSteps(null, drawn, count, region, notes);
+                if (notes.moved) return REDRAW_ABOVE;
+                return notes.differs || notes.n != noted.length ? REDRAW : STILL;
+            }
+        }
+
+        /** The decisions and positions a cull takes, noted when it draws and compared when it checks them again. */
+        static final class Notes {
+            final float[] check;
+            float[] values;
+            int n;
+            boolean differs;
+            /** Whether a source handed down no longer lies where it was, or a child it draws left its parent. */
+            boolean moved;
+            final float[] matrix = new float[9];
+
+            Notes(float[] check) {
+                this.check = check;
+                values = check == null ? new float[64] : null;
+            }
+
+            void add(float v) {
+                if (check != null) {
+                    if (n >= check.length || check[n] != v) differs = true;
+                    n++;
+                    return;
+                }
+                if (n == values.length) values = Arrays.copyOf(values, n * 2);
+                values[n++] = v;
             }
         }
 
         static final class State {
             boolean drawing;
             Source inherited;
+            /** The source the containers above last handed down, which the container draws from when moved has it draw again alone. */
+            Source retained;
+            boolean alone;
             final Path tempPath = new Path();
             final Rect tempBounds = new Rect();
             final RectF tempRect = new RectF();
             /** The child the last draw started from, hiding the children under it, or null. */
             View cover;
             /** The children the last draw left out as off screen. */
-            final java.util.ArrayList<View> offScreen = new java.util.ArrayList<>();
+            final ArrayList<View> offScreen = new ArrayList<>();
+            /** What the last draw's blurs drew of what lies behind them. */
+            final ArrayList<Cull> culls = new ArrayList<>();
             /** The window's area in the container's child coordinates, and what finding it and a child's bounds there take. */
             final RectF window = new RectF();
             final RectF childBounds = new RectF();
@@ -142,13 +264,9 @@ final class Backdrop {
 
             // Each draw pass records into fresh RenderNodes rather than pooling
             // across frames: an un-invalidated descendant keeps a cached
-            // hardware RenderNode referencing the accumulated segment it
-            // inherited on an earlier frame. Reusing a pooled RenderNode at a
-            // shifted slot (e.g. when this container redraws alone with
-            // inherited == null or after a sibling changes visibility) would
-            // record that descendant into a RenderNode it already draws,
-            // creating a RenderNode cycle that overflows HWUI's RenderThread
-            // stack; discarding pooled nodes would blank the cached backdrop.
+            // hardware RenderNode referencing the blur or segment it recorded
+            // on an earlier frame, and reusing a pooled RenderNode would record
+            // into a RenderNode a cached descendant still draws.
             static RenderNode newSegment(int w, int h) {
                 RenderNode n = new RenderNode("nsgo-backdrop-seg");
                 n.setPosition(0, 0, w, h);
@@ -166,10 +284,12 @@ final class Backdrop {
             void clearCulled() {
                 cover = null;
                 offScreen.clear();
+                culls.clear();
             }
 
             void release() {
                 inherited = null;
+                retained = null;
                 clearCulled();
             }
         }
@@ -192,7 +312,7 @@ final class Backdrop {
             if ((sx | sy) != 0) parentToChild.postTranslate(sx, sy);
             Matrix nextToLocal = new Matrix(source.toLocal);
             nextToLocal.postConcat(parentToChild);
-            return new Source(source.node, nextToLocal, source.bounds);
+            return new Source(source.drawn, source.count, nextToLocal, source.bounds);
         }
 
         static Object forwardContainerBackground(ViewGroup container, State state, View child) {
@@ -207,27 +327,25 @@ final class Backdrop {
                 return inherited != null ? forward(inherited, child) : null;
             }
             RectF accumBounds = new RectF(0, 0, w, h);
+            Drawn drawn = new Drawn(container, null, null, 0);
             if (inherited != null) {
-                RectF mapped = new RectF();
-                inherited.toLocal.mapRect(mapped, inherited.bounds);
-                if (container.getClipToOutline() || container.getClipChildren()) {
-                    if (!mapped.intersect(0, 0, w, h)) mapped.set(0, 0, w, h);
-                } else {
-                    mapped.union(0, 0, w, h);
-                }
-                accumBounds.set(mapped);
+                accumBounds.set(inheritedBounds(container, inherited, w, h));
+                drawn.steps.add(inherited);
             }
-            RenderNode seg = State.newSegment(w, h);
-            RecordingCanvas rc = seg.beginRecording();
-            if (inherited != null) {
-                rc.save();
-                rc.concat(inherited.toLocal);
-                rc.drawRenderNode(inherited.node);
-                rc.restore();
+            drawn.steps.add(BACKGROUND);
+            return forward(new Source(drawn, drawn.steps.size(), new Matrix(), accumBounds), child);
+        }
+
+        /** The bounds what the ancestors drew covers in container's content space, joined with or clipped to the container's own. */
+        private static RectF inheritedBounds(ViewGroup container, Source inherited, int w, int h) {
+            RectF mapped = new RectF();
+            inherited.toLocal.mapRect(mapped, inherited.bounds);
+            if (container.getClipToOutline() || container.getClipChildren()) {
+                if (!mapped.intersect(0, 0, w, h)) mapped.set(0, 0, w, h);
+            } else {
+                mapped.union(0, 0, w, h);
             }
-            drawBackground(container, rc);
-            seg.endRecording();
-            return forward(new Source(seg, new Matrix(), accumBounds), child);
+            return mapped;
         }
 
         static void release(Object state) {
@@ -252,6 +370,13 @@ final class Backdrop {
 
         static void drawContainer(ViewGroup container, Canvas canvas, Host host, Callbacks cb, State state) {
             state.clearCulled();
+            Source passed = state.inherited;
+            if (passed != null) {
+                state.retained = passed;
+            } else if (state.alone) {
+                passed = state.retained;
+            }
+            state.alone = false;
             if (state.drawing) {
                 // Re-entrancy guard: prevent any infinite recursion.
                 cb.superDraw(canvas);
@@ -298,27 +423,24 @@ final class Backdrop {
             int body = Box.begin(canvas, container);
             state.drawing = true;
             try {
+                long drawingTime = container.getDrawingTime();
+                Drawn drawn = new Drawn(container, host, cb, drawingTime);
                 RectF accumBounds = new RectF(0, 0, w, h);
                 // An opaque background hides what the ancestors drew before the
                 // container, so the backdrops inside start from it rather than
                 // blur, on every frame, pages that cannot be seen.
-                Source inherited = first > 0 || Box.covers(container) ? null : state.inherited;
+                Source inherited = first > 0 || Box.covers(container) ? null : passed;
                 if (inherited != null) {
-                    RectF mapped = new RectF();
-                    inherited.toLocal.mapRect(mapped, inherited.bounds);
-                    if (container.getClipToOutline() || container.getClipChildren()) {
-                        if (!mapped.intersect(0, 0, w, h)) mapped.set(0, 0, w, h);
-                    } else {
-                        mapped.union(0, 0, w, h);
-                    }
-                    accumBounds.set(mapped);
+                    accumBounds.set(inheritedBounds(container, inherited, w, h));
+                    drawn.steps.add(inherited);
                 }
 
-                long drawingTime = container.getDrawingTime();
-                RenderNode accumulated = null;
                 RenderNode openSeg = State.newSegment(w, h);
                 RecordingCanvas rc = openSeg.beginRecording();
-                if (first == 0 || body >= 0 || Box.bleeds(container)) drawBackground(container, rc);
+                if (first == 0 || body >= 0 || Box.bleeds(container)) {
+                    drawBackground(container, rc);
+                    drawn.steps.add(BACKGROUND);
+                }
                 int children = Box.children(rc, container);
                 rc.enableZ();
 
@@ -336,6 +458,7 @@ final class Backdrop {
                     if (!needsBlur && !needsDesc) {
                         if (oi < lastNeed) {
                             cb.drawChild(rc, child, drawingTime);
+                            drawn.steps.add(child);
                         } else {
                             canvas.enableZ();
                             cb.drawChild(canvas, child, drawingTime);
@@ -349,26 +472,9 @@ final class Backdrop {
                     if (children >= 0) rc.restoreToCount(children);
                     openSeg.endRecording();
                     canvas.drawRenderNode(openSeg);
-                    if (accumulated == null && inherited == null) {
-                        accumulated = openSeg;
-                    } else {
-                        RenderNode combined = State.newSegment(w, h);
-                        RecordingCanvas cc = combined.beginRecording();
-                        if (accumulated != null) {
-                            cc.drawRenderNode(accumulated);
-                        } else {
-                            cc.save();
-                            cc.concat(inherited.toLocal);
-                            cc.drawRenderNode(inherited.node);
-                            cc.restore();
-                        }
-                        cc.drawRenderNode(openSeg);
-                        combined.endRecording();
-                        accumulated = combined;
-                    }
-                    inherited = null;
+                    int behind = drawn.steps.size();
 
-                    // Render this child's backdrop filter over accumulated.
+                    // Render this child's backdrop filter over what lies behind it.
                     RenderNode childBlur = null;
                     Matrix childToParent = null;
                     Matrix parentToChild = null;
@@ -407,7 +513,11 @@ final class Backdrop {
                                     RecordingCanvas bc = blurred.beginRecording();
                                     if (scaled) bc.scale(sx, sy);
                                     bc.translate(-blurLeft, -blurTop);
-                                    bc.drawRenderNode(accumulated);
+                                    // What lies beyond the padded region adds nothing to the
+                                    // blur inside it, so its source keeps only what is near.
+                                    Cull source = new Cull(drawn, behind, new RectF(src[0], src[1], src[2], src[3]));
+                                    source.draw(bc);
+                                    state.culls.add(source);
                                     blurred.endRecording();
                                     if (scaled) {
                                         RecordingCanvas oc = childBlur.beginRecording();
@@ -432,7 +542,12 @@ final class Backdrop {
                     }
 
                     Matrix sampleTransform = childBlur != null && spec.glass == 0 ? parentToChild : null;
-                    // If child holds nested backdrop descendants, pass accumulated down.
+                    if (childBlur != null) {
+                        drawn.steps.add(new Blur(child, host.backdropBox(child), childToParent, sampleTransform,
+                                childBlur, blurLeft, blurTop));
+                    }
+
+                    // If child holds nested backdrop descendants, pass what lies behind them down.
                     if (needsDesc) {
                         if (childToParent == null) {
                             childToParent = new Matrix(child.getMatrix());
@@ -444,18 +559,7 @@ final class Backdrop {
                             Matrix toChildContent = new Matrix(parentToChild);
                             int csx = child.getScrollX(), csy = child.getScrollY();
                             if ((csx | csy) != 0) toChildContent.postTranslate(csx, csy);
-                            RenderNode forChild = accumulated;
-                            if (childBlur != null) {
-                                RenderNode withBlur = State.newSegment(w, h);
-                                RecordingCanvas wbc = withBlur.beginRecording();
-                                wbc.drawRenderNode(accumulated);
-                                drawClippedBlur(wbc, child, host.backdropBox(child),
-                                        childToParent, sampleTransform, childBlur, blurLeft, blurTop,
-                                        state.tempPath, state.tempBounds);
-                                withBlur.endRecording();
-                                forChild = withBlur;
-                            }
-                            host.setInherited(child, new Source(forChild, toChildContent, new RectF(accumBounds)));
+                            host.setInherited(child, new Source(drawn, drawn.steps.size(), toChildContent, new RectF(accumBounds)));
                         }
                     }
 
@@ -479,13 +583,7 @@ final class Backdrop {
                         if (childClip >= 0) cs.restoreToCount(childClip);
                         childSeg.endRecording();
                         canvas.drawRenderNode(childSeg);
-
-                        RenderNode combined = State.newSegment(w, h);
-                        RecordingCanvas cc = combined.beginRecording();
-                        cc.drawRenderNode(accumulated);
-                        cc.drawRenderNode(childSeg);
-                        combined.endRecording();
-                        accumulated = combined;
+                        drawn.steps.add(child);
 
                         openSeg = State.newSegment(w, h);
                         rc = openSeg.beginRecording();
@@ -526,32 +624,227 @@ final class Backdrop {
             }
         }
 
-        static boolean moved(ViewGroup container, State state) {
-            if (state.cover == null && state.offScreen.isEmpty()) return false;
+        /** Decisions a cull notes for each child it meets. */
+        private static final float HIDDEN = 0, OUT = 1, WHOLE = 2, DESCEND = 3;
+
+        /**
+         * Draws the first count steps of drawn on canvas, in drawn's content
+         * coordinates, leaving out the views wholly outside region; with a
+         * null canvas it only takes the same decisions, into notes.
+         */
+        private static void drawSteps(Canvas canvas, Drawn drawn, int count, RectF region, Notes notes) {
+            for (int i = 0; i < count && !notes.differs; i++) {
+                Object step = drawn.steps.get(i);
+                if (step instanceof Source) {
+                    Source s = (Source) step;
+                    if (canvas == null && !placed(s, drawn.container)) {
+                        notes.moved = notes.differs = true;
+                        return;
+                    }
+                    Matrix fromLocal = new Matrix();
+                    if (!s.toLocal.invert(fromLocal)) continue;
+                    RectF r = new RectF();
+                    fromLocal.mapRect(r, region);
+                    int save = canvas == null ? 0 : canvas.save();
+                    if (canvas != null) canvas.concat(s.toLocal);
+                    drawSteps(canvas, s.drawn, s.count, r, notes);
+                    if (canvas != null) canvas.restoreToCount(save);
+                } else if (step == BACKGROUND) {
+                    if (canvas != null) drawBackground(drawn.container, canvas);
+                } else if (step instanceof Blur) {
+                    if (canvas == null) continue;
+                    Blur b = (Blur) step;
+                    int save = canvas.save();
+                    Box.children(canvas, drawn.container);
+                    drawClippedBlur(canvas, b.child, b.box, b.childToParent, b.parentToChild, b.node, b.left, b.top,
+                            new Path(), new Rect());
+                    canvas.restoreToCount(save);
+                } else {
+                    if (((View) step).getParent() != drawn.container) {
+                        notes.moved = notes.differs = true;
+                        return;
+                    }
+                    int save = canvas == null ? 0 : canvas.save();
+                    if (canvas != null) {
+                        Box.children(canvas, drawn.container);
+                        canvas.enableZ();
+                    }
+                    drawCulled(canvas, drawn.host, drawn.container, drawn.cb, (View) step, region, notes, drawn.drawingTime);
+                    if (canvas != null) {
+                        canvas.disableZ();
+                        canvas.restoreToCount(save);
+                    }
+                }
+            }
+        }
+
+        /**
+         * Draws child of parent, in parent's content coordinates, if it lies
+         * near region: whole, or, when it spans past region and draws only
+         * its box, background, children and foreground, child by child. A
+         * view with no size may draw its children anywhere, so it is not
+         * left out.
+         */
+        private static void drawCulled(Canvas canvas, Host host, ViewGroup parent, Callbacks cb, View child,
+                RectF region, Notes notes, long drawingTime) {
+            if (notes.differs) return;
+            if (child.getVisibility() != View.VISIBLE || child.getAlpha() <= 0f) {
+                notes.add(HIDDEN);
+                return;
+            }
+            int w = child.getWidth(), h = child.getHeight();
+            int left = child.getLeft(), top = child.getTop();
+            // Most views move only by their position, which needs no matrix.
+            Matrix transform = child.getMatrix();
+            Matrix m = null;
+            float l = left, t = top, r = left + w, b = top + h;
+            if (!transform.isIdentity()) {
+                m = new Matrix(transform);
+                m.postTranslate(left, top);
+                RectF mapped = new RectF(0, 0, w, h);
+                m.mapRect(mapped);
+                l = mapped.left;
+                t = mapped.top;
+                r = mapped.right;
+                b = mapped.bottom;
+            }
+            boolean sized = w > 0 && h > 0;
+            if (sized && (r <= region.left || l >= region.right || b <= region.top || t >= region.bottom)) {
+                notes.add(OUT);
+                return;
+            }
+            // Walking the children of a view no larger than twice the region
+            // takes the UI thread longer than drawing it whole takes HWUI.
+            boolean small = sized && (r - l) * (b - t) <= 2 * region.width() * region.height();
+            Callbacks inner = small ? null : descent(host, child);
+            Matrix fromChild = null;
+            if (inner != null && m != null) {
+                fromChild = new Matrix();
+                if (!m.invert(fromChild)) inner = null;
+            }
+            if (inner == null) {
+                notes.add(WHOLE);
+                if (canvas != null) cb.drawChild(canvas, child, drawingTime);
+                return;
+            }
+            ViewGroup g = (ViewGroup) child;
+            int sx = g.getScrollX(), sy = g.getScrollY(), n = g.getChildCount();
+            notes.add(DESCEND);
+            notes.add(left);
+            notes.add(top);
+            notes.add(w);
+            notes.add(h);
+            notes.add(sx);
+            notes.add(sy);
+            notes.add(n);
+            RectF inside = new RectF(region);
+            if (m == null) {
+                notes.add(0);
+                inside.offset(sx - left, sy - top);
+            } else {
+                transform.getValues(notes.matrix);
+                for (float v : notes.matrix) notes.add(v);
+                fromChild.mapRect(inside, region);
+                inside.offset(sx, sy);
+            }
+            int save = 0, body = -1, kids = 0;
+            if (canvas != null) {
+                save = canvas.save();
+                if (m == null) canvas.translate(left, top);
+                else canvas.concat(m);
+                if (parent.getClipChildren()) canvas.clipRect(0, 0, w, h);
+                canvas.translate(-sx, -sy);
+                body = Box.begin(canvas, g);
+                drawBackground(g, canvas);
+                kids = canvas.save();
+                Box.children(canvas, g);
+                int pl = g.getPaddingLeft(), pt = g.getPaddingTop(), pr = g.getPaddingRight(), pb = g.getPaddingBottom();
+                if (g.getClipToPadding() && (pl | pt | pr | pb) != 0) {
+                    canvas.clipRect(sx + pl, sy + pt, sx + w - pr, sy + h - pb);
+                }
+                canvas.enableZ();
+            }
+            int[] order = childOrder(g, n);
+            for (int i = 0; i < n; i++) {
+                drawCulled(canvas, host, g, inner, g.getChildAt(order[i]), inside, notes, drawingTime);
+            }
+            if (canvas != null) {
+                canvas.disableZ();
+                canvas.restoreToCount(kids);
+                inner.superOnDrawForeground(canvas);
+                Box.end(canvas, g, body);
+                canvas.restoreToCount(save);
+            }
+        }
+
+        /** Whether s, handed down to receiver, still maps its container's content onto receiver's as the two lie in the window now. */
+        private static boolean placed(Source s, ViewGroup receiver) {
+            Matrix from = contentToWindow(s.drawn.container);
+            Matrix to = contentToWindow(receiver);
+            Matrix toInverse = new Matrix();
+            if (!to.invert(toInverse)) return false;
+            from.postConcat(toInverse);
+            float[] want = new float[9], have = new float[9];
+            from.getValues(want);
+            s.toLocal.getValues(have);
+            for (int i = 0; i < 9; i++) {
+                if (Math.abs(want[i] - have[i]) > 0.01f) return false;
+            }
+            return true;
+        }
+
+        private static Matrix contentToWindow(View view) {
+            Matrix m = new Matrix();
+            view.transformMatrixToGlobal(m);
+            m.preTranslate(-view.getScrollX(), -view.getScrollY());
+            return m;
+        }
+
+        /** The callbacks drawing child's children for a blur, or null when the view's render node changes how they show: a transparency, a layer, a filter, an elevation or an outline clip. */
+        private static Callbacks descent(Host host, View child) {
+            if (!(child instanceof ViewGroup) || child.getAlpha() < 1f || child.getZ() != 0f
+                    || child.getClipToOutline() || child.getLayerType() != View.LAYER_TYPE_NONE
+                    || child.getAnimation() != null || Box.bleeds(child)) {
+                return null;
+            }
+            return host.descent(child);
+        }
+
+        static int moved(ViewGroup container, State state) {
+            if (state.cover == null && state.offScreen.isEmpty() && state.culls.isEmpty()) return STILL;
             int w = container.getWidth(), h = container.getHeight();
             if (!container.isShown() || w <= 0 || h <= 0) {
                 state.clearCulled();
-                return false;
+                return STILL;
             }
             View cover = state.cover;
             if (cover != null && (cover.getParent() != container || cover.getVisibility() != View.VISIBLE
                     || !hides(cover, container, w, h))) {
                 state.clearCulled();
-                return true;
+                return REDRAW_ABOVE;
             }
-            if (state.offScreen.isEmpty()) return false;
-            if (!window(container, state)) {
-                state.clearCulled();
-                return true;
-            }
-            for (int i = 0, n = state.offScreen.size(); i < n; i++) {
-                View child = state.offScreen.get(i);
-                if (child.getParent() == container && child.getVisibility() == View.VISIBLE && !offScreen(child, state)) {
+            if (!state.offScreen.isEmpty()) {
+                if (!window(container, state)) {
                     state.clearCulled();
-                    return true;
+                    return REDRAW_ABOVE;
+                }
+                for (int i = 0, n = state.offScreen.size(); i < n; i++) {
+                    View child = state.offScreen.get(i);
+                    if (child.getParent() == container && child.getVisibility() == View.VISIBLE && !offScreen(child, state)) {
+                        state.clearCulled();
+                        return REDRAW_ABOVE;
+                    }
                 }
             }
-            return false;
+            int stale = STILL;
+            for (int i = 0, n = state.culls.size(); i < n && stale != REDRAW_ABOVE; i++) {
+                stale = Math.max(stale, state.culls.get(i).stale());
+            }
+            if (stale != STILL) {
+                state.clearCulled();
+                state.alone = stale == REDRAW;
+            }
+            return stale;
         }
 
         /**

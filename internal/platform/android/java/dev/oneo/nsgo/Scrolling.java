@@ -238,6 +238,16 @@ final class Scrolling {
 
         /** Sets the backdrop source the scroll view's frame passes down while it draws, null for none, and pass, which hands its content the source forwarded through the scroll offset, or null. */
         void setInheritedBackdrop(Object source, BiConsumer<View, Object> pass);
+
+        /** Whether the view draws only its children and foreground, so a blur may draw it child by child: not while it rests at one of its ends, where a drag may stretch its render node. */
+        default boolean drawsPlainly() {
+            return false;
+        }
+
+        /** Draws child as the view's dispatchDraw does. */
+        default boolean drawChildPlainly(Canvas canvas, View child, long drawingTime) {
+            return false;
+        }
     }
 
     /** The backdrop source a scroll view's frame passes down while it draws, from Android 12. */
@@ -875,6 +885,17 @@ final class Scrolling {
         }
 
         @Override
+        public boolean drawsPlainly() {
+            boolean back = super.canScrollVertically(-1), forth = super.canScrollVertically(1);
+            return back == forth || d.config.noScroll || getOverScrollMode() == OVER_SCROLL_NEVER;
+        }
+
+        @Override
+        public boolean drawChildPlainly(Canvas canvas, View child, long drawingTime) {
+            return drawChild(canvas, child, drawingTime);
+        }
+
+        @Override
         public boolean dispatchTouchEvent(MotionEvent e) {
             // A consuming child can keep DOWN out of onTouchEvent, so stop our own glide and remember the drag's origin before dispatching it. A touch that brakes a glide or an eased move is the view's, as on platform lists: the child under the finger never sees it, so lifting presses nothing and moving drags the view. ScrollView's own onTouchEvent takes that DOWN, as before() has followed it already; with no touch target, ViewGroup hands the view the rest of the touch. A view that does not scroll leaves the touch alone, as its onTouchEvent does.
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN && !d.config.noScroll) {
@@ -980,6 +1001,17 @@ final class Scrolling {
         @Override
         protected void dispatchDraw(Canvas canvas) {
             backdrop.dispatch(this, () -> super.dispatchDraw(canvas));
+        }
+
+        @Override
+        public boolean drawsPlainly() {
+            boolean back = super.canScrollHorizontally(-1), forth = super.canScrollHorizontally(1);
+            return back == forth || d.config.noScroll || getOverScrollMode() == OVER_SCROLL_NEVER;
+        }
+
+        @Override
+        public boolean drawChildPlainly(Canvas canvas, View child, long drawingTime) {
+            return drawChild(canvas, child, drawingTime);
         }
 
         @Override
