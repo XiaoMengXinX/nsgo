@@ -340,10 +340,20 @@ func commitAnimations(h *host, anim *driver.Animator) {
 	}
 }
 
-// A value can interrupt a suspended loop, or one that has already resumed.
+// An interruption can reach the platform in the very batch that parks the cell.
 func TestListSpareCellsInterruptLoop(t *testing.T) {
-	for _, op := range []string{"set", "stop", "replace", "resumed without callback"} {
-		t.Run(op, func(t *testing.T) {
+	for _, tc := range []struct {
+		op     string
+		before bool
+	}{
+		{"set", false}, {"stop", false}, {"replace", false}, {"resumed without callback", false},
+		{"set", true}, {"stop", true}, {"replace", true},
+	} {
+		op, name := tc.op, tc.op
+		if tc.before {
+			name += " before parking"
+		}
+		t.Run(name, func(t *testing.T) {
 			var count *Signal[int]
 			var v *AnimatedValue
 			var answers []bool
@@ -365,7 +375,9 @@ func TestListSpareCellsInterruptLoop(t *testing.T) {
 				commitAnimations(h, anim)
 			}
 			show(1)
-			show(0)
+			if !tc.before {
+				show(0)
+			}
 			switch op {
 			case "set":
 				v.Set(0.5)
@@ -377,6 +389,9 @@ func TestListSpareCellsInterruptLoop(t *testing.T) {
 				show(1)
 				v.Stop()
 				show(1)
+				show(0)
+			}
+			if tc.before {
 				show(0)
 			}
 			show(1)

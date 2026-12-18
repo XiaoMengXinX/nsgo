@@ -82,7 +82,7 @@ func (v *AnimatedValue) op(o driver.AnimationOp) {
 	v.t.anim.add(o)
 	switch o.Kind {
 	case driver.AnimSet, driver.AnimStopValue, driver.AnimFlattenOffset, driver.AnimExtractOffset:
-		v.t.anim.interruptSuspended(v.id)
+		v.t.anim.interruptLoop(v.id)
 	}
 }
 
@@ -345,7 +345,7 @@ func (r *AnimationRun) Reset() {
 // it was suspended and has not ended: the platform no longer runs it and
 // will not answer the stop.
 func (r *AnimationRun) unsuspend() *animWait {
-	delete(r.t.anim.endless, r)
+	r.untrackLoop()
 	w := r.takeSuspension()
 	if r.ended || r.noDone {
 		return nil
@@ -456,11 +456,14 @@ func (cx *Scope) Tween(from, to float64, c TimingConfig, update func(float64), d
 // again, which tests need not wait for.
 func (cx *Scope) startAnimation(a *Animation, done func(finished bool), endless bool) *AnimationRun {
 	t := cx.tree()
+	if len(t.anim.loopByValue) != 0 {
+		animationValues(a, t.anim.interruptLoop)
+	}
 	forgotten := &atomic.Bool{}
 	r := &AnimationRun{t: t, noDone: done == nil, forgotten: forgotten}
 	reported := false
 	r.id = t.anim.wait(cx, func(e driver.Event) {
-		delete(t.anim.endless, r)
+		r.untrackLoop()
 		r.ended = true
 		if r.cleanup != nil {
 			r.cleanup.remove()
@@ -478,11 +481,13 @@ func (cx *Scope) startAnimation(a *Animation, done func(finished bool), endless 
 	r.resetID = r.id
 	t.anim.add(driver.AnimationOp{Kind: driver.AnimStart, ID: r.id, Animation: a, Endless: endless})
 	if endless || driver.Endless(a) {
-		r.anim, r.owner = a, cx.current()
-		if t.anim.endless == nil {
-			t.anim.endless = map[*AnimationRun]struct{}{}
+		for owner := cx.current(); owner != nil; owner = owner.parent {
+			if owner.park != nil {
+				r.anim, r.owner = a, cx.current()
+				t.anim.trackLoop(r)
+				break
+			}
 		}
-		t.anim.endless[r] = struct{}{}
 	}
 	r.gcCleanup = goruntime.AddCleanup(r, forgetAnimRun, animForget{t: t, id: r.id, done: forgotten})
 	r.cleanup = cx.current().addCleanup(func() {
@@ -493,9 +498,6 @@ func (cx *Scope) startAnimation(a *Animation, done func(finished bool), endless 
 		r.Stop()
 		r.forget()
 	})
-	if len(t.anim.suspended) != 0 {
-		animationValues(a, t.anim.interruptSuspended)
-	}
 	return r
 }
 
@@ -567,10 +569,10 @@ type animations struct {
 	waits           map[uint32]animWait
 	// endless are the runs that repeat forever, which a spare list cell
 	// they run in stops until it shows a row again (suspend).
-	endless   map[*AnimationRun]struct{}
-	suspended map[uint32]*AnimationRun // by value, while the platform has no driver to interrupt
-	forgetMu  sync.Mutex
-	forgotten []uint32
+	endless     map[*AnimationRun]struct{}
+	loopByValue map[uint32]*AnimationRun
+	forgetMu    sync.Mutex
+	forgotten   []uint32
 }
 
 type animWait struct {
@@ -629,18 +631,39 @@ func animationValues(a *Animation, visit func(uint32)) {
 	}
 }
 
-func (a *animations) interruptSuspended(value uint32) {
-	if r := a.suspended[value]; r != nil {
+func (a *animations) trackLoop(r *AnimationRun) {
+	if a.endless == nil {
+		a.endless = map[*AnimationRun]struct{}{}
+		a.loopByValue = map[uint32]*AnimationRun{}
+	}
+	a.endless[r] = struct{}{}
+	animationValues(r.anim, func(id uint32) { a.loopByValue[id] = r })
+}
+
+// A cell can go spare before the platform reports the interruption.
+// Stop tracking the loop now so suspend cannot save it for reuse.
+func (a *animations) interruptLoop(value uint32) {
+	if r := a.loopByValue[value]; r != nil {
 		r.Stop()
 	}
 }
 
+func (r *AnimationRun) untrackLoop() {
+	if r.anim == nil {
+		return
+	}
+	a := &r.t.anim
+	delete(a.endless, r)
+	animationValues(r.anim, func(id uint32) {
+		if a.loopByValue[id] == r {
+			delete(a.loopByValue, id)
+		}
+	})
+}
+
 func (r *AnimationRun) takeSuspension() *animWait {
 	w := r.suspended
-	if w != nil {
-		r.suspended = nil
-		animationValues(r.anim, func(id uint32) { delete(r.t.anim.suspended, id) })
-	}
+	r.suspended = nil
 	return w
 }
 
@@ -655,10 +678,6 @@ func (a *animations) suspend(s *Scope) {
 		w := a.waits[r.id]
 		delete(a.waits, r.id)
 		r.suspended = &w
-		if a.suspended == nil {
-			a.suspended = make(map[uint32]*AnimationRun)
-		}
-		animationValues(r.anim, func(id uint32) { a.suspended[id] = r })
 		a.add(driver.AnimationOp{Kind: driver.AnimStop, ID: r.id})
 	}
 }
