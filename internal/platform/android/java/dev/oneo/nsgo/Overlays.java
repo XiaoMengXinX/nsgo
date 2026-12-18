@@ -101,6 +101,22 @@ final class Overlays {
         return open.size() > 0;
     }
 
+    /** The view of an overlay whose window shows, or null. */
+    NsgoView showing() {
+        for (int i = 0; i < open.size(); i++) {
+            NsgoView view = open.valueAt(i).view;
+            if (view.shows()) return view;
+        }
+        return null;
+    }
+
+    /** Takes the frames overlays out of sight wait for (NsgoView.giveFrame): whether any did. */
+    boolean giveFrames() {
+        boolean any = false;
+        for (int i = 0; i < open.size(); i++) any |= open.valueAt(i).view.giveFrame();
+        return any;
+    }
+
     void redrawCanvases() {
         for (int i = 0; i < open.size(); i++) open.valueAt(i).view.redrawCanvases();
     }

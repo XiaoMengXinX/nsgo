@@ -951,7 +951,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         if (videoPictureInPicture != null) videoPictureInPicture.windowChanged();
         if (visibility != View.VISIBLE && hapticPatterns != null) hapticPatterns.stop();
         environment();
-        if (visibility == View.VISIBLE) startTicking();
+        if (visibility == View.VISIBLE) {
+            takeFrames();
+            startTicking();
+        }
         if (primary != null) primary.overlays.visibility(this, visibility);
     }
 
@@ -5934,11 +5937,41 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
     private void startTicking() {
         if (ticking) return;
-        // A window out of sight shows no frame: animations and the app's
-        // frame requests wait until it shows again (onWindowVisibilityChanged).
-        if (isAttachedToWindow() && getWindowVisibility() != View.VISIBLE) return;
+        // A window out of sight shows no frame: its animations wait until it shows again (onWindowVisibilityChanged), and a frame the app waits for goes to a window of the app that shows, as the engine, which does not know which of Android's surfaces show, takes it from any of them.
+        if (isAttachedToWindow() && getWindowVisibility() != View.VISIBLE) {
+            if (frameWanted) handFrame();
+            return;
+        }
         ticking = true;
         Choreographer.getInstance().postFrameCallback(tick);
+    }
+
+    /** Whether this view's window shows, so its clock can tick. */
+    boolean shows() {
+        return isAttachedToWindow() && getWindowVisibility() == View.VISIBLE;
+    }
+
+    /** Gives up the frame this view waits for while its window is out of sight, for one that shows to answer: whether it waited for one. */
+    boolean giveFrame() {
+        if (!frameWanted || !isAttachedToWindow() || getWindowVisibility() == View.VISIBLE) return false;
+        frameWanted = false;
+        return true;
+    }
+
+    /** Hands the frame this hidden view waits for to the first view or an overlay whose window shows, if any does. */
+    private void handFrame() {
+        NsgoView first = primary != null ? primary : this;
+        NsgoView to = first.shows() ? first : first.overlays.showing();
+        if (to == null || !giveFrame()) return;
+        to.frameWanted = true;
+        to.startTicking();
+    }
+
+    /** Takes the frames the first view and its overlays wait for while out of sight, as this view's window shows. */
+    private void takeFrames() {
+        NsgoView first = primary != null ? primary : this;
+        if (first != this && first.giveFrame()) frameWanted = true;
+        if (first.overlays.giveFrames()) frameWanted = true;
     }
 
     /**
