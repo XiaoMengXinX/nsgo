@@ -73,6 +73,7 @@ public final class BackdropCycleCheck {
         testOffScreenChildrenAreNotDrawn();
         testMovedCoverRedraws();
         testDownsampledBlurScaling();
+        testBlurFollowsZOrder();
         testMovedStaleStateAndNoLoop();
         testCoverPreservesBleedingContainerBackground();
         testUnclippedContainerDoesNotSkipEarlierSiblings();
@@ -457,6 +458,39 @@ public final class BackdropCycleCheck {
                 || Math.abs(innerBlur.renderEffect.blurX - 48f * wantDownX) > 1e-4f
                 || Math.abs(innerBlur.renderEffect.blurY - 48f * wantDownY) > 1e-4f) {
             throw new AssertionError("downsampled blur: effect blur mismatch");
+        }
+
+        root.invalidate();
+        RenderNode next = find(root.updateDisplayListIfDirty(), "nsgo-backdrop-blur", new IdentityHashMap<>());
+        if (next == outerBlur || next.children.get(0).renderEffect != innerBlur.renderEffect) {
+            throw new AssertionError("expected a fresh blur node with the same filter");
+        }
+        root.width = 99;
+        root.invalidate();
+        RenderNode resized = find(root.updateDisplayListIfDirty(), "nsgo-backdrop-blur", new IdentityHashMap<>());
+        if (Math.abs(resized.children.get(0).renderEffect.blurX - 16f) > 1e-4f) {
+            throw new AssertionError("expected the filter to follow the new sampling scale");
+        }
+    }
+
+    private static void testBlurFollowsZOrder() {
+        Box.reset();
+        TestHost host = new TestHost();
+        Container root = new Container("root", 0, 0, 100, 100, host);
+        View raised = new View("raised", 0, 0, 100, 100);
+        View bar = new View("bar", 0, 0, 100, 100);
+        View behind = new View("behind", 0, 0, 100, 100);
+        raised.z = 2;
+        bar.z = 1;
+        root.addView(raised);
+        root.addView(bar);
+        root.addView(behind);
+        host.specs.put(bar, new BackdropMath.Spec(null, 10f));
+        host.ancestors.add(root);
+        RenderNode blur = find(root.updateDisplayListIfDirty(), "nsgo-backdrop-blur", new IdentityHashMap<>());
+        if (!reaches(blur, behind.displayList, new IdentityHashMap<>())
+                || reaches(blur, raised.displayList, new IdentityHashMap<>())) {
+            throw new AssertionError("blur must sample only the view below it in Z order");
         }
     }
 

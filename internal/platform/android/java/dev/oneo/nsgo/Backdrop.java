@@ -352,6 +352,16 @@ final class Backdrop {
             ((State) state).release();
         }
 
+        private static RenderEffect effectFor(BackdropMath.Spec spec, float sx, float sy) {
+            float x = spec.blur * sx, y = spec.blur * sy;
+            if (spec.effect == null || x != spec.effectX || y != spec.effectY) {
+                spec.effect = createEffect(x, y, spec.colorMatrix);
+                spec.effectX = x;
+                spec.effectY = y;
+            }
+            return (RenderEffect) spec.effect;
+        }
+
         /** Builds a backdrop filter's RenderEffect: a Gaussian blur with clamped edges, chained with a ColorMatrixColorFilter for color filters. */
         static RenderEffect createEffect(float blurX, float blurY, float[] colorMatrix) {
             RenderEffect effect = null;
@@ -395,7 +405,7 @@ final class Backdrop {
             int first = 0;
             if (container.getClipChildren() || Box.clips(container)) {
                 for (int oi = count - 1; oi > 0; oi--) {
-                    View child = container.getChildAt(order[oi]);
+                    View child = container.getChildAt(order == null ? oi : order[oi]);
                     if (child.getVisibility() == View.VISIBLE && hides(child, container, w, h)) {
                         first = oi;
                         break;
@@ -407,7 +417,7 @@ final class Backdrop {
             boolean cull = window(container, state);
             int lastNeed = -1;
             for (int oi = first; oi < count; oi++) {
-                View child = container.getChildAt(order[oi]);
+                View child = container.getChildAt(order == null ? oi : order[oi]);
                 if (child.getVisibility() == View.VISIBLE && !(cull && offScreen(child, state))
                         && (host.backdrop(child) != null || host.hasBackdropDescendant(child))) {
                     lastNeed = oi;
@@ -417,7 +427,7 @@ final class Backdrop {
                 cb.superDraw(canvas);
                 return;
             }
-            if (first > 0) state.cover = container.getChildAt(order[first]);
+            if (first > 0) state.cover = container.getChildAt(order == null ? first : order[first]);
 
             // This path bypasses both View.draw and dispatchDraw. Keep the outer decoration on the destination and clip each child recording inside the border.
             int body = Box.begin(canvas, container);
@@ -445,7 +455,7 @@ final class Backdrop {
                 rc.enableZ();
 
                 for (int oi = first; oi < count; oi++) {
-                    View child = container.getChildAt(order[oi]);
+                    View child = container.getChildAt(order == null ? oi : order[oi]);
                     if (child.getVisibility() != View.VISIBLE) continue;
                     if (cull && offScreen(child, state)) {
                         state.offScreen.add(child);
@@ -505,7 +515,7 @@ final class Backdrop {
                                 boolean scaled = sw < bw || sh < bh;
                                 float sx = scaled ? (float) sw / bw : 1f;
                                 float sy = scaled ? (float) sh / bh : 1f;
-                                RenderEffect effect = createEffect(spec.blur * sx, spec.blur * sy, spec.colorMatrix);
+                                RenderEffect effect = effectFor(spec, sx, sy);
                                 if (effect != null) {
                                     childBlur = State.newBlur(bw, bh);
                                     RenderNode blurred = scaled ? State.newBlur(sw, sh) : childBlur;
@@ -768,7 +778,7 @@ final class Backdrop {
             }
             int[] order = childOrder(g, n);
             for (int i = 0; i < n; i++) {
-                drawCulled(canvas, host, g, inner, g.getChildAt(order[i]), inside, notes, drawingTime);
+                drawCulled(canvas, host, g, inner, g.getChildAt(order == null ? i : order[i]), inside, notes, drawingTime);
             }
             if (canvas != null) {
                 canvas.disableZ();
@@ -926,17 +936,22 @@ final class Backdrop {
             canvas.restoreToCount(save);
         }
 
-        /** Stable child order by ascending Z, matching ViewGroup's enableZ() ordering. */
+        /** Null when child order already matches ViewGroup's ascending Z order. */
         private static int[] childOrder(ViewGroup container, int count) {
-            int[] order = new int[count];
-            boolean hasZ = false;
-            for (int i = 0; i < count; i++) {
-                order[i] = i;
-                if (container.getChildAt(i).getZ() != 0f) hasZ = true;
+            if (count < 2) return null;
+            int at = 1;
+            float prev = container.getChildAt(0).getZ();
+            while (at < count) {
+                float z = container.getChildAt(at).getZ();
+                if (z < prev) break;
+                prev = z;
+                at++;
             }
-            if (!hasZ) return order;
+            if (at == count) return null;
+            int[] order = new int[count];
+            for (int i = 0; i < count; i++) order[i] = i;
             // Stable insertion sort (count is small).
-            for (int i = 1; i < count; i++) {
+            for (int i = at; i < count; i++) {
                 int idx = order[i];
                 float z = container.getChildAt(idx).getZ();
                 int j = i - 1;

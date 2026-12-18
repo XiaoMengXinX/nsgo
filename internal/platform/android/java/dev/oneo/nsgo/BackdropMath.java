@@ -15,6 +15,9 @@ final class BackdropMath {
         final float density;
         final boolean interactive;
         float press, pressX, pressY;
+        // The API 31 filter for this spec at the last sampling scale.
+        Object effect;
+        float effectX, effectY;
 
         Spec(float[] colorMatrix, float blur) {
             this(colorMatrix, blur, 0, false, 1f);
