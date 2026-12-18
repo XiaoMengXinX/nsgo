@@ -759,3 +759,39 @@ func TestAnOuterScrollMakesTheNestedScrollItemsItBringsIntoSight(t *testing.T) {
 		t.Fatal("scrolling the outer view did not make the nested items it brought into sight")
 	}
 }
+
+// Scrolling a list walks the scroll views nested in its rows and no other:
+// not the list's own rows, which it makes and releases itself, nor a scroll
+// view beside it, which did not move.
+func TestAListScrollWalksOnlyTheScrollViewsInItsRows(t *testing.T) {
+	h := newHost(t, Size{Width: 300, Height: 300}, func(cx *Scope) Node {
+		aside := make([]Node, 30)
+		for i := range aside {
+			aside[i] = View{Style: Style{Width: Pt(60), Height: Pt(40), FlexShrink: NoShrink}}
+		}
+		return View{Style: Style{FlexGrow: 1, Direction: Column}, Children: []Node{
+			Scroll{TestID: "aside", Horizontal: true, Style: Style{Height: Pt(40), FlexShrink: NoShrink}, Children: aside},
+			List{Count: func() int { return 100 }, Style: Style{FlexGrow: 1}, TestID: "list", EstimatedSize: 100,
+				Row: func(cx *Scope, row ListRow) Node {
+					items := make([]Node, 8)
+					for i := range items {
+						items[i] = View{Style: Style{Width: Pt(100), Height: Pt(100), FlexShrink: NoShrink}}
+					}
+					return Scroll{Horizontal: true, Style: Style{Height: Pt(100), FlexShrink: NoShrink}, Children: items}
+				}},
+		}}
+	})
+	h.commit()
+	h.paced()
+	h.tree.cull.visited = 0
+	h.tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: h.find("list").id, Point: Point{Y: 3}})
+	h.commit()
+	moved := h.tree.cull.visited
+	h.tree.cull.visited = 0
+	h.tree.cull.dirty = true
+	h.tree.syncCulled()
+	full := h.tree.cull.visited
+	if moved == 0 || moved >= full {
+		t.Fatalf("a list scroll visited %d views, a full walk %d: want the rows' scroll views alone", moved, full)
+	}
+}
