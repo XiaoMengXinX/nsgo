@@ -3824,6 +3824,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
      */
     private void previewLayers(Node n, Node below, Node scrim) {
         if (!backState.active || n == null || below == null || backScreen != null || backMove != null) return;
+        settleStyle(n);
+        settleStyle(below);
+        settleStyle(scrim);
         backLayers = true;
         backScreen = n;
         backBelow = below;
@@ -3858,6 +3861,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 }
             }
         }
+        settleStyle(n);
+        settleStyle(below);
         backScreen = n;
         backBelow = below;
         backBase = n.view.getTranslationX();
@@ -3867,6 +3872,15 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             below.view.setVisibility(VISIBLE);
         }
         placeBack(backDrag(backState.progress));
+    }
+
+    /**
+     * Ends a style transition still moving n, as a page pushed a moment ago
+     * and the one it covers: the gesture takes n from its final look, and the
+     * transition would otherwise draw its own looks over the gesture's.
+     */
+    private static void settleStyle(Node n) {
+        if (n != null && n.animator != null) n.animator.end();
     }
 
     /** Moves the screen a fraction t of the way off, and the one below from a quarter of the way in. */
