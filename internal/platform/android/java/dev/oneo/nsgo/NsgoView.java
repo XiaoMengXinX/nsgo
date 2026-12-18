@@ -3880,7 +3880,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
      * transition would otherwise draw its own looks over the gesture's.
      */
     private static void settleStyle(Node n) {
-        if (n != null && n.animator != null) n.animator.end();
+        if (n != null && n.animator != null && n.animator.isStarted()) n.animator.end();
     }
 
     /** Moves the screen a fraction t of the way off, and the one below from a quarter of the way in. */
@@ -8028,7 +8028,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             ((BoundedLayout) n.view).recheckChildren();
             ((BoundedLayout) n.view).reportInk();
         }
-        if (n.animator != null) n.animator.cancel(); // n.shown is where it stopped
+        if (n.animator != null) {
+            n.animator.cancel(); // n.shown is where it stopped
+            n.animator = null;
+        }
         runKeyframes(n, keyframes);
         boolean fresh = n.fresh;
         n.fresh = false;
