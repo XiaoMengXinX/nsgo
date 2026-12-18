@@ -397,7 +397,7 @@ class ImageNode extends FrameLayout {
         }
     }
 
-    /** WebP animation requires the VP8X chunk and its animation bit. */
+    /** Whether data is a GIF or a WebP whose VP8X header sets the animation bit, which may be animated. */
     private static boolean animatable(byte[] data) {
         boolean gif = data.length >= 6 && data[0] == 'G' && data[1] == 'I' && data[2] == 'F' && data[3] == '8';
         boolean webp = data.length >= 21 && data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F'
