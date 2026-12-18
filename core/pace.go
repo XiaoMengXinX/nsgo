@@ -255,6 +255,41 @@ func sightWithin(n *node, over float32) float32 {
 	return float32(far)
 }
 
+// withinSight reports whether n's frame lies wholly within the window of
+// every scroll view around it, each viewport enlarged by over of itself on
+// every side, as far as sightWithin looks.
+func withinSight(n *node, over float32) bool {
+	f := n.frame
+	if n.hidden || f.Size.Width <= 0 || f.Size.Height <= 0 {
+		return false
+	}
+	r := [4]Points{f.Origin.X, f.Origin.Y, f.Origin.X + f.Size.Width, f.Origin.Y + f.Size.Height}
+	for p := n.nativeParent(); p != nil; p = p.nativeParent() {
+		if !p.created || moves(p) {
+			// Past the viewports met so far, nothing moves it within them.
+			return true
+		}
+		var off Point
+		if sc := p.scroll; sc != nil {
+			w, h := p.frame.Size.Width, p.frame.Size.Height
+			if sc.config.Zooms() || w <= 0 || h <= 0 {
+				return true
+			}
+			off = sc.Offset
+			ox, oy := Points(over)*w, Points(over)*h
+			if r[0] < off.X-ox || r[1] < off.Y-oy || r[2] > off.X+w+ox || r[3] > off.Y+h+oy {
+				return false
+			}
+		}
+		dx, dy := p.frame.Origin.X-off.X, p.frame.Origin.Y-off.Y
+		r = [4]Points{r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy}
+		if p.isRoot {
+			return true
+		}
+	}
+	return true
+}
+
 // gap is how far rect r is from rect v (left, top, right, bottom): 0 when
 // they meet.
 func gap(r, v [4]Points) Points {
@@ -318,9 +353,18 @@ func (t *Tree) syncCulled() {
 		return
 	}
 	full, moved := t.cull.dirty, t.cull.scrolled
+	t.cull.full = full
 	t.cull.dirty = false
 	t.cull.scrolled = nil
 	t.settlePlaceholders()
+	// Mark the views holding a scroll view: past the views a scroll view
+	// culls, the walk looks only for the scroll views nested in them.
+	t.cull.stamp++
+	for _, s := range t.scrolls {
+		for p := s.nativeParent(); p != nil && p.cullStamp != t.cull.stamp; p = p.nativeParent() {
+			p.cullStamp = t.cull.stamp
+		}
+	}
 	var pinned map[*node]bool
 	pin := func(n *node) {
 		for ; n != nil; n = n.nativeParent() {
@@ -376,8 +420,20 @@ func (t *Tree) cullWalk(p, scope *node, pinned map[*node]bool, origin Point) {
 				return
 			}
 		}
-		if !c.created {
+		// A hidden view keeps what it holds as it is until it shows again.
+		if !c.created || c.hidden || scope == nil && c.scroll == nil && c.cullStamp != t.cull.stamp {
 			return
+		}
+		if scope != nil {
+			// A view wholly in the window that the last walk went through
+			// holds nothing more to make while only scrolls moved it. One
+			// wholly past the window yet within the reclaim margin holds
+			// nothing to make or release.
+			in, was := withinSight(c, cullOverscan), c.culledIn
+			c.culledIn = in
+			if in && was && !t.cull.full || !in && sightWithin(c, cullOverscan) > 0 && withinSight(c, cullReclaim) {
+				return
+			}
 		}
 		switch {
 		case c.scroll != nil:
@@ -412,6 +468,11 @@ func (t *Tree) cullWalk(p, scope *node, pinned map[*node]bool, origin Point) {
 // a walk is due, the columns it noted, and the counts tests read.
 type cullState struct {
 	dirty bool
+	// full is whether the walk running looks at every view again: after
+	// a layout, a remount or pacing, rather than a scroll alone.
+	full bool
+	// stamp numbers the walks, for node.cullStamp.
+	stamp uint32
 	// scrolled are the scroll views that moved since the last walk: when
 	// nothing else is dirty, only they are walked again.
 	scrolled []*node
@@ -669,7 +730,7 @@ func (t *Tree) releaseViews(root *node) {
 // resetReleased clears what n's native view had, as Remount does for every
 // view, keeping the state the app and the core hold.
 func (t *Tree) resetReleased(n *node) {
-	n.created, n.pace = false, 0
+	n.created, n.pace, n.culledIn = false, 0, false
 	n.sent = sent{viewStyle: &defaultViewStyle, props: &zeroViewProps}
 	n.flags &^= flagSentVSOwned
 	n.childrenDirty, n.dirty, n.dirtyKids = true, true, true

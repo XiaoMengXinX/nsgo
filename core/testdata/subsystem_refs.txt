@@ -96,6 +96,8 @@ runtime.wantFrame runtime.requestFrame
 runtime.wantFrame runtime.requestSurfaceFrame
 sightWithin Point
 sightWithin Points
+withinSight Point
+withinSight Points
 
 scheduler -> lifecycle
 Scope.ObserveWork runtime.check
@@ -173,8 +175,11 @@ Tree.cullWalk Tree
 Tree.cullWalk Tree.cull
 Tree.cullWalk node
 Tree.cullWalk node.created
+Tree.cullWalk node.cullStamp
+Tree.cullWalk node.culledIn
 Tree.cullWalk node.deleted
 Tree.cullWalk node.frame
+Tree.cullWalk node.hidden
 Tree.cullWalk node.isRoot
 Tree.cullWalk node.kind
 Tree.cullWalk node.nativeChildren
@@ -273,6 +278,7 @@ Tree.resetReleased flagSentVSOwned
 Tree.resetReleased node
 Tree.resetReleased node.childrenDirty
 Tree.resetReleased node.created
+Tree.resetReleased node.culledIn
 Tree.resetReleased node.dirty
 Tree.resetReleased node.dirtyKids
 Tree.resetReleased node.flags
@@ -303,6 +309,7 @@ Tree.syncCulled Tree.scrolls
 Tree.syncCulled Tree.views
 Tree.syncCulled node
 Tree.syncCulled node.created
+Tree.syncCulled node.cullStamp
 Tree.syncCulled node.deleted
 Tree.syncCulled node.hidden
 Tree.syncCulled node.nativeParent
@@ -377,6 +384,14 @@ sightWithin node.isRoot
 sightWithin node.nativeParent
 sightWithin nodeExtra.scroll
 sightWithin scrollNode.config
+withinSight node
+withinSight node.created
+withinSight node.frame
+withinSight node.hidden
+withinSight node.isRoot
+withinSight node.nativeParent
+withinSight nodeExtra.scroll
+withinSight scrollNode.config
 
 reactive -> lifecycle
 AsyncMemo.Err runtime.check

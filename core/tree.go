@@ -487,7 +487,8 @@ type node struct {
 	ownPointer PointerEvents
 	pace       uint8 // paceWaiting or paceNow, until its view is made
 	flags      nodeFlags
-	scrollAxes uint8 // cached unconstrained scroll axes + container main axis (syncScrollAxes)
+	scrollAxes uint8  // cached unconstrained scroll axes + container main axis (syncScrollAxes)
+	cullStamp  uint32 // the cull walk that found a scroll view under it
 
 	showsExpanded              bool
 	pointerNone, pointerTarget bool
@@ -510,6 +511,7 @@ type node struct {
 	rtl                        bool // laid out right to left
 	isRoot                     bool // a layout root: the root view, an overlay or a modal
 	created                    bool
+	culledIn                   bool // the last cull walk found it wholly within every viewport's overscan window
 	deleted                    bool
 	childrenDirty              bool
 	dirty, dirtyKids           bool

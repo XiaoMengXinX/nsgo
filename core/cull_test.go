@@ -795,3 +795,24 @@ func TestAListScrollWalksOnlyTheScrollViewsInItsRows(t *testing.T) {
 		t.Fatalf("a list scroll visited %d views, a full walk %d: want the rows' scroll views alone", moved, full)
 	}
 }
+
+// A scroll alone does not walk into the rows that stay wholly in the window:
+// the last walk made all they hold.
+func TestAScrollSkipsRowsThatStayInSight(t *testing.T) {
+	h := culledRows(t, 1000)
+	h.commit()
+	h.paced()
+	scroll := h.find("scroll")
+	scrollTo(t, h, scroll.id, 30)
+	h.tree.cull.visited = 0
+	scrollTo(t, h, scroll.id, 60)
+	made := rowCreated(h)
+	if got := h.tree.cull.visited; got >= 2*made {
+		t.Errorf("a scroll in sight visited %d children for %d made rows, want the rows and few of their children", got, made)
+	}
+	// Rows that come into the window are walked and keep their children.
+	scrollTo(t, h, scroll.id, 600)
+	if !h.find("row 25").created || !h.find("text 25").created || !h.find("cell 25").created {
+		t.Fatal("a row scrolled into sight is not made with its children")
+	}
+}
