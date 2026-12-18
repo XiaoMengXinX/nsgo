@@ -480,6 +480,8 @@ func (cx *Scope) startAnimation(a *Animation, done func(finished bool), endless 
 	r.cleanup = cx.current().addCleanup(func() {
 		r.cleanup = nil
 		delete(t.anim.waits, r.id)
+		// The owner going ends a suspended run silently, as it does a running one.
+		r.suspended = nil
 		r.Stop()
 		r.forget()
 	})
@@ -625,16 +627,27 @@ func (a *animations) suspend(s *Scope) {
 }
 
 // resume starts again the runs suspend stopped within s, a list cell
-// showing a row again, from the start of their animations.
+// showing a row again, from the start of their animations. Each starts
+// under a new request: the platform's answer to the stop may still be on
+// its way, and must not end the restarted run.
 func (a *animations) resume(s *Scope) {
 	for r := range a.endless {
 		if r.suspended == nil || !within(r.owner, s) {
 			continue
 		}
+		old := r.id
+		r.gcCleanup.Stop()
+		if r.forgotten.CompareAndSwap(false, true) {
+			a.add(driver.AnimationOp{Kind: driver.AnimForgetRun, ID: old})
+		}
+		a.requests++
+		r.id = a.requests
 		if !r.noDone {
 			a.waits[r.id] = *r.suspended
 		}
 		r.suspended = nil
+		r.forgotten = &atomic.Bool{}
+		r.gcCleanup = goruntime.AddCleanup(r, forgetAnimRun, animForget{t: a.t, id: r.id, done: r.forgotten})
 		a.add(driver.AnimationOp{Kind: driver.AnimStart, ID: r.id, Animation: r.anim, Endless: true})
 	}
 }

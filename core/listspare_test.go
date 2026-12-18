@@ -282,3 +282,52 @@ func TestListSpareCellsSuspendEndlessAnimations(t *testing.T) {
 		t.Fatalf("dones = %v", dones)
 	}
 }
+
+// A spare cell reused before the platform answers its runs' stops starts them again under new requests, which those answers do not end.
+func TestListSpareCellsResumeBeforeStopsAnswer(t *testing.T) {
+	var items *Signal[[]string]
+	runs := map[string]*AnimationRun{}
+	dones := map[string]int{}
+	h := newHost(t, Size{Width: 200, Height: 300}, func(cx *Scope) Node {
+		items = NewSignalFunc(cx, []string{"a", "b"}, nil)
+		return List{Count: func() int { return len(items.Get()) }, Style: Style{FlexGrow: 1},
+			Row: func(cx *Scope, row ListRow) Node {
+				name := items.GetUntracked()[row.Index()]
+				turn := NewAnimatedValue(cx, 0)
+				runs[name] = cx.StartAnimation(ValueKeyframes(turn, KeyframeTiming{Duration: time.Second, Iterations: Forever}, Stops(0, 360)...),
+					func(bool) { dones[name]++ })
+				return View{Style: Style{Height: Pt(30)}, StyleFunc: func() Style { return Style{Animated: &AnimatedStyle{Rotate: turn}} }}
+			}}
+	})
+	stops := func(b *driver.MountBatch) []uint32 {
+		var ids []uint32
+		for _, it := range b.Items {
+			for _, op := range it.Animation() {
+				if op.Kind == driver.AnimStop {
+					ids = append(ids, op.ID)
+				}
+			}
+		}
+		return ids
+	}
+	h.commit()
+	b := runs["b"]
+	stopped := b.id
+	items.Set([]string{"a"})
+	h.commit()
+	items.Set([]string{"a", "b"})
+	h.commit()
+	if b.id == stopped {
+		t.Fatal("the resumed run kept the request its stop answers")
+	}
+	// The platform answers the stop only now.
+	h.tree.Dispatch(driver.Event{Kind: driver.EventAnimation, Count: stopped})
+	h.commit()
+	if len(dones) != 0 {
+		t.Fatalf("the stop's answer ended the resumed run: %v", dones)
+	}
+	b.Stop()
+	if got := stops(h.commit()); !slices.Equal(got, []uint32{b.id}) {
+		t.Fatalf("stopping the resumed run sent stops %v, want [%d]", got, b.id)
+	}
+}
