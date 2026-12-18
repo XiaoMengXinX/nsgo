@@ -1857,7 +1857,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         byView.clear();
         outside.clear();
         moving.clear();
-        unpainted.clear();
+        if (!unpainted.isEmpty()) {
+            unpainted.clear();
+            getViewTreeObserver().removeOnPreDrawListener(paintShown);
+        }
         stickyBoundNodes.clear();
         headerNodes.clear();
     }
@@ -4907,7 +4910,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 engine.text.hide(surface, n.laid);
                 outside.remove(n);
                 moving.remove(n);
-                unpainted.remove(n);
+                if (unpainted.remove(n) && unpainted.isEmpty()) {
+                    getViewTreeObserver().removeOnPreDrawListener(paintShown);
+                }
                 if (n.stickyBound) stickyBoundNodes.remove(n);
                 if (n.header != null) headerNodes.remove(n);
                 mouse.forget(n.id);
