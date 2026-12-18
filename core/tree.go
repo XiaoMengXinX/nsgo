@@ -511,7 +511,7 @@ type node struct {
 	rtl                        bool // laid out right to left
 	isRoot                     bool // a layout root: the root view, an overlay or a modal
 	created                    bool
-	culledIn                   bool // the last cull walk found it wholly within every viewport's overscan window
+	cullMade                   bool // the last cull walk under it found every view made
 	deleted                    bool
 	childrenDirty              bool
 	dirty, dirtyKids           bool

@@ -407,34 +407,33 @@ func (t *Tree) syncCulled() {
 
 // cullWalk visits p's native children, culling each against scope (the
 // nearest scroll view that culls) and recursing into what is made. origin is
-// p's frame origin in scope's content. A long column is walked in ranges.
-func (t *Tree) cullWalk(p, scope *node, pinned map[*node]bool, origin Point) {
+// p's frame origin in scope's content. A long column is walked in ranges. It
+// reports whether every view under p is made, with no scroll view or list
+// among them, whose content another walk culls.
+func (t *Tree) cullWalk(p, scope *node, pinned map[*node]bool, origin Point) bool {
 	kids := p.nativeChildren()
-	visit := func(c *node) {
+	visit := func(c *node) bool {
 		t.cull.visited++
 		if c.deleted || c.kind == 0 {
-			return
+			return true
 		}
 		if scope != nil && c.hoist == nil && !c.isRoot {
 			if t.cullChild(c, pinned) {
-				return
+				return false
 			}
 		}
 		// A hidden view keeps what it holds as it is until it shows again.
 		if !c.created || c.hidden || scope == nil && c.scroll == nil && c.cullStamp != t.cull.stamp {
-			return
+			return false
 		}
-		if scope != nil {
-			// A view wholly in the window that the last walk went through
-			// holds nothing more to make while only scrolls moved it. One
-			// wholly past the window yet within the reclaim margin holds
-			// nothing to make or release.
-			in, was := withinSight(c, cullOverscan), c.culledIn
-			c.culledIn = in
-			if in && was && !t.cull.full || !in && sightWithin(c, cullOverscan) > 0 && withinSight(c, cullReclaim) {
-				return
-			}
+		if scope != nil && c.cullMade && !t.cull.full && withinSight(c, cullReclaim) {
+			// The last walk made every view under c, and nothing under it
+			// lies far enough past the window to release while only
+			// scrolls moved it. A view laid out past c's frame counts too:
+			// it was made, so there is nothing to make.
+			return true
 		}
+		var made bool
 		switch {
 		case c.scroll != nil:
 			if t.cullScope(c) == c {
@@ -445,15 +444,18 @@ func (t *Tree) cullWalk(p, scope *node, pinned map[*node]bool, origin Point) {
 		case c.list != nil:
 			t.cullWalk(c, nil, pinned, Point{})
 		default:
-			t.cullWalk(c, scope, pinned, Point{X: origin.X + c.frame.Origin.X, Y: origin.Y + c.frame.Origin.Y})
+			made = t.cullWalk(c, scope, pinned, Point{X: origin.X + c.frame.Origin.X, Y: origin.Y + c.frame.Origin.Y})
 		}
+		c.cullMade = made && c.created
+		return c.cullMade
 	}
 	col := t.cullColumn(p, scope)
 	if col == nil {
+		made := true
 		for _, c := range kids {
-			visit(c)
+			made = visit(c) && made
 		}
-		return
+		return made
 	}
 	ranges := col.ranges(scope, origin)
 	for _, r := range ranges {
@@ -462,6 +464,8 @@ func (t *Tree) cullWalk(p, scope *node, pinned map[*node]bool, origin Point) {
 		}
 	}
 	col.made = col.madeIn(kids, ranges)
+	// The rows past the ranges were not looked at.
+	return false
 }
 
 // cullState is what the tree keeps for culling views out of sight: whether
@@ -730,7 +734,7 @@ func (t *Tree) releaseViews(root *node) {
 // resetReleased clears what n's native view had, as Remount does for every
 // view, keeping the state the app and the core hold.
 func (t *Tree) resetReleased(n *node) {
-	n.created, n.pace, n.culledIn = false, 0, false
+	n.created, n.pace, n.cullMade = false, 0, false
 	n.sent = sent{viewStyle: &defaultViewStyle, props: &zeroViewProps}
 	n.flags &^= flagSentVSOwned
 	n.childrenDirty, n.dirty, n.dirtyKids = true, true, true

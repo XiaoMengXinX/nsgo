@@ -796,8 +796,8 @@ func TestAListScrollWalksOnlyTheScrollViewsInItsRows(t *testing.T) {
 	}
 }
 
-// A scroll alone does not walk into the rows that stay wholly in the window:
-// the last walk made all they hold.
+// A scroll alone does not walk into the rows whose views the last walk made
+// all of, while they stay within the reclaim margin.
 func TestAScrollSkipsRowsThatStayInSight(t *testing.T) {
 	h := culledRows(t, 1000)
 	h.commit()
@@ -806,13 +806,56 @@ func TestAScrollSkipsRowsThatStayInSight(t *testing.T) {
 	scrollTo(t, h, scroll.id, 30)
 	h.tree.cull.visited = 0
 	scrollTo(t, h, scroll.id, 60)
-	made := rowCreated(h)
-	if got := h.tree.cull.visited; got >= 2*made {
-		t.Errorf("a scroll in sight visited %d children for %d made rows, want the rows and few of their children", got, made)
+	moved := h.tree.cull.visited
+	h.tree.cull.dirty = true
+	h.tree.cull.visited = 0
+	h.commit()
+	if full := h.tree.cull.visited; moved == 0 || moved*3 > full*2 {
+		t.Errorf("a scroll in sight visited %d views, a full walk %d, want a third fewer", moved, full)
 	}
 	// Rows that come into the window are walked and keep their children.
 	scrollTo(t, h, scroll.id, 600)
 	if !h.find("row 25").created || !h.find("text 25").created || !h.find("cell 25").created {
 		t.Fatal("a row scrolled into sight is not made with its children")
+	}
+}
+
+// A view laid out past its row's frame is made when it comes into the window,
+// whether its row stays wholly in the window or lies past it.
+func TestAScrollMakesViewsLaidOutPastTheirRow(t *testing.T) {
+	h := newHost(t, Size{Width: 200, Height: 300}, func(cx *Scope) Node {
+		rows := make([]Node, 100)
+		for i := range rows {
+			var kids []Node
+			switch i {
+			case 0:
+				kids = []Node{View{TestID: "below", Style: Style{Position: Absolute, Top: Pt(800), Width: Pt(20), Height: Pt(20)}}}
+			case 40:
+				kids = []Node{View{TestID: "above", Style: Style{Position: Absolute, Top: Pt(-700), Width: Pt(20), Height: Pt(20)}}}
+			}
+			rows[i] = View{TestID: "row " + strconv.Itoa(i), Style: Style{Height: Pt(30), FlexShrink: NoShrink}, Children: kids}
+		}
+		return Scroll{TestID: "scroll", Style: Style{Width: Pt(200), Height: Pt(300)}, Children: rows}
+	})
+	h.commit()
+	h.paced()
+	scroll := h.find("scroll")
+	if h.find("below").created {
+		t.Fatal("a view far past the window was made")
+	}
+	scrollTo(t, h, scroll.id, 30)
+	// Row 0 stays wholly in the window while the view below it comes in.
+	scrollTo(t, h, scroll.id, 250)
+	if !h.find("below").created {
+		t.Fatal("a view below its row, which stays in the window, is not made when it comes into the window")
+	}
+	scrollTo(t, h, scroll.id, 900)
+	if !h.find("row 40").created || h.find("above").created {
+		t.Fatal("row 40 is not made, or the view far above it is")
+	}
+	// Row 40 lies past the window while the view above it comes in.
+	scrollTo(t, h, scroll.id, 300)
+	if !h.find("above").created {
+		t.Fatal("a view above its row, which lies past the window, is not made when it comes into the window")
 	}
 }

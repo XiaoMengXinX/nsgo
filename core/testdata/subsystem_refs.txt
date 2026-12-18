@@ -175,8 +175,8 @@ Tree.cullWalk Tree
 Tree.cullWalk Tree.cull
 Tree.cullWalk node
 Tree.cullWalk node.created
+Tree.cullWalk node.cullMade
 Tree.cullWalk node.cullStamp
-Tree.cullWalk node.culledIn
 Tree.cullWalk node.deleted
 Tree.cullWalk node.frame
 Tree.cullWalk node.hidden
@@ -278,7 +278,7 @@ Tree.resetReleased flagSentVSOwned
 Tree.resetReleased node
 Tree.resetReleased node.childrenDirty
 Tree.resetReleased node.created
-Tree.resetReleased node.culledIn
+Tree.resetReleased node.cullMade
 Tree.resetReleased node.dirty
 Tree.resetReleased node.dirtyKids
 Tree.resetReleased node.flags
