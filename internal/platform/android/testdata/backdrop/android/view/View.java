@@ -51,6 +51,7 @@ public class View {
     }
 
     public void invalidate() { dirty = true; }
+    public boolean isDirty() { return dirty; }
 
     public int getLeft() { return left; }
     public int getTop() { return top; }

@@ -81,6 +81,7 @@ public final class BackdropCycleCheck {
         testCoverAccountsForScrollOffset();
         testOffScreenUnclippedViewGroupChild();
         testBlurDrawsOnlyRowsNearIt();
+        testBlurFollowsWhatItWalkedInto();
         System.out.println("ok");
     }
 
@@ -849,6 +850,57 @@ public final class BackdropCycleCheck {
         rows[5].matrix.postTranslate(0, -950);
         if (!moved(header, header.state)) {
             throw new AssertionError("near rows: a row moved under the bar and its blur leaves it out");
+        }
+        Box.reset();
+    }
+
+    /**
+     * A blur that walks into a container copies its background and scroll
+     * bars, so the container drawing again makes the blur draw again; a
+     * container holding backdrops of its own draws their blurs only in its
+     * own draw, so a blur draws it whole.
+     */
+    private static void testBlurFollowsWhatItWalkedInto() {
+        for (boolean holdsBackdrop : new boolean[] {false, true}) {
+            String name = holdsBackdrop ? "walk into backdrops" : "walk into repaint";
+            Box.reset();
+            TestHost host = new TestHost();
+            ViewGroup window = new ViewGroup("window", 0, 0, 1000, 2000);
+            Container page = new Container("page", 0, 0, 1000, 2000, host);
+            Rows list = new Rows("list", 0, 0, 1000, 2000);
+            for (int i = 0; i < 10; i++) list.addView(new View("row-" + i, 0, i * 200, 1000, 200));
+            Container header = new Container("header", 0, 0, 1000, 150, host);
+            View bar = new View("bar", 0, 0, 1000, 150);
+            header.addView(bar);
+            page.addView(list);
+            page.addView(header);
+            window.addView(page);
+            host.specs.put(bar, new BackdropMath.Spec(null, 10f));
+            host.ancestors.add(page);
+            host.ancestors.add(header);
+            if (holdsBackdrop) host.ancestors.add(list);
+
+            RenderNode root = page.updateDisplayListIfDirty();
+            verifyAcyclic(name, root);
+            RenderNode blur = find(root, "nsgo-backdrop-blur", new IdentityHashMap<>());
+            if (blur == null) throw new AssertionError(name + ": no blur recorded");
+            boolean whole = reaches(blur, list.displayList, new IdentityHashMap<>());
+            if (whole != holdsBackdrop) {
+                throw new AssertionError(name + (holdsBackdrop
+                        ? ": the blur walks into a container whose own draw holds blurs"
+                        : ": the blur draws the whole list"));
+            }
+            if (moved(header, header.state)) throw new AssertionError(name + ": an unchanged list must draw again");
+            if (holdsBackdrop) continue;
+            // The list repaints, as a background color or a fading scroll bar does.
+            list.invalidate();
+            if (Backdrop.moved(header, header.state) != Backdrop.REDRAW) {
+                throw new AssertionError(name + ": the list drew again and the blur keeps its old copy");
+            }
+            page.invalidate();
+            header.invalidate();
+            page.updateDisplayListIfDirty();
+            if (moved(header, header.state)) throw new AssertionError(name + ": a redrawn bar must draw again");
         }
         Box.reset();
     }

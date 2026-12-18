@@ -737,6 +737,8 @@ final class Backdrop {
             notes.add(sx);
             notes.add(sy);
             notes.add(n);
+            // The blur copies g's background, box and foreground, such as a scroll view's fading scroll bars, rather than drawing its RenderNode, so g drawing again (invalidated since, isDirty) must draw the blur again. A view still dirty when the blur draws, as one HWUI skipped is, never clears it, so only a change from then counts.
+            notes.add(g.isDirty() ? 1 : 0);
             RectF inside = new RectF(region);
             if (m == null) {
                 notes.add(0);
@@ -800,11 +802,11 @@ final class Backdrop {
             return m;
         }
 
-        /** The callbacks drawing child's children for a blur, or null when the view's render node changes how they show: a transparency, a layer, a filter, an elevation or an outline clip. */
+        /** The callbacks drawing child's children for a blur, or null when the view's render node changes how they show: a transparency, a layer, a filter, an elevation or an outline clip; or when it holds backdrops, whose blurs only its own drawContainer draws between its children. */
         private static Callbacks descent(Host host, View child) {
             if (!(child instanceof ViewGroup) || child.getAlpha() < 1f || child.getZ() != 0f
                     || child.getClipToOutline() || child.getLayerType() != View.LAYER_TYPE_NONE
-                    || child.getAnimation() != null || Box.bleeds(child)) {
+                    || child.getAnimation() != null || Box.bleeds(child) || host.hasBackdropDescendant(child)) {
                 return null;
             }
             return host.descent(child);
