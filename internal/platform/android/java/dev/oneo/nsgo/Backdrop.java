@@ -709,7 +709,8 @@ final class Backdrop {
                 b = mapped.bottom;
             }
             boolean sized = w > 0 && h > 0;
-            if (sized && (r <= region.left || l >= region.right || b <= region.top || t >= region.bottom)) {
+            if (sized && (r <= region.left || l >= region.right || b <= region.top || t >= region.bottom)
+                    && drawsWithinBounds(child)) {
                 notes.add(OUT);
                 return;
             }
@@ -870,11 +871,14 @@ final class Backdrop {
             return true;
         }
 
+        private static boolean drawsWithinBounds(View child) {
+            if (Box.bleeds(child) || child.getZ() > 0) return false;
+            return !(child instanceof ViewGroup) || ((ViewGroup) child).getClipChildren() || Box.clips(child);
+        }
+
         /** Whether child, drawing nothing outside its bounds, lies wholly outside state.window. */
         private static boolean offScreen(View child, State state) {
-            // What draws outside its bounds may still show.
-            if (Box.bleeds(child) || child.getZ() > 0) return false;
-            if (child instanceof ViewGroup && !((ViewGroup) child).getClipChildren() && !Box.clips(child)) return false;
+            if (!drawsWithinBounds(child)) return false;
             RectF b = state.childBounds;
             b.set(0, 0, child.getWidth(), child.getHeight());
             state.childMatrix.set(child.getMatrix());

@@ -789,6 +789,14 @@ public final class BackdropCycleCheck {
             rows[i] = new View("row-" + i, 0, i * 200, 1000, 200);
             list.addView(rows[i]);
         }
+        ViewGroup overflow = new ViewGroup("overflow", 0, 200, 1000, 100);
+        overflow.clipChildren = false;
+        View raised = new View("raised", 0, -100, 100, 50);
+        overflow.addView(raised);
+        list.addView(overflow);
+        View shadow = new View("shadow", 0, 181, 100, 50);
+        Box.bleeding.add(shadow);
+        list.addView(shadow);
         Container header = new Container("header", 0, 0, 1000, 150, host);
         View bar = new View("bar", 0, 0, 1000, 150);
         header.addView(bar);
@@ -804,6 +812,11 @@ public final class BackdropCycleCheck {
         RenderNode blur = find(root, "nsgo-backdrop-blur", new IdentityHashMap<>());
         if (blur == null) throw new AssertionError("near rows: no blur recorded");
         // The bar spans 0-150 and its blur reads 30 pixels past it.
+        for (View ink : new View[]{raised, shadow}) {
+            if (!reaches(blur, ink.displayList, new IdentityHashMap<>())) {
+                throw new AssertionError("near rows: the blur lost " + ink.tag + " outside its box");
+            }
+        }
         if (!reaches(blur, rows[0].displayList, new IdentityHashMap<>())) {
             throw new AssertionError("near rows: the row under the bar is missing from its blur");
         }
