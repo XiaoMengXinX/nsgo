@@ -193,7 +193,17 @@ final class Look {
      * the background drawable or resetting RenderEffects.
      */
     void apply(View view, Box bg) {
-        if (!bg.sameLook(this)) bg.decorate(this);
+        if (!bg.sameLook(this)) {
+            bg.decorate(this);
+            // A view fading with an overlapping render is drawn through a
+            // layer of its bounds, which cuts off the shadows it draws
+            // outside them: fade each of its draws instead.
+            boolean flat = bg.castsOuter();
+            if (flat != bg.flattened) {
+                bg.flattened = flat;
+                view.forceHasOverlappingRendering(!flat && view.hasOverlappingRendering());
+            }
+        }
         Look prev = bg.applied();
         boolean away = backfaceHidden && Math.cos(Math.toRadians(rotationX)) * Math.cos(Math.toRadians(rotationY)) < 0;
         float alpha = away ? 0 : opacity;

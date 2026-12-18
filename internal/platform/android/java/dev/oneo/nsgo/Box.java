@@ -102,6 +102,14 @@ final class Box extends GradientDrawable {
     }
 
     /** Whether view's box draws outside the view's bounds: an outer shadow, an outline or a filter, such as a blur or a drop shadow. */
+    /** Whether Look.apply has the view fade each draw rather than through a layer, for its outer shadows. */
+    boolean flattened;
+
+    /** Whether the box draws shadows outside the view's bounds. */
+    boolean castsOuter() {
+        return hasOuter;
+    }
+
     static boolean bleeds(View view) {
         Box box = background(view);
         return box != null && (box.hasOuter || box.hasOutline || box.filtered());

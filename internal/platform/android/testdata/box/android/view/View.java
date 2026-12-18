@@ -13,6 +13,7 @@ public class View {
     public Drawable background;
     public int layerType = LAYER_TYPE_NONE;
     public boolean clipToOutline;
+    public Boolean forcedOverlapping;
 
     public Drawable getBackground() { return background; }
     public boolean getClipToOutline() { return clipToOutline; }
@@ -38,4 +39,7 @@ public class View {
     public void setRenderEffect(RenderEffect effect) { renderEffectCalls++; }
     public int getLayerType() { return layerType; }
     public void setLayerType(int layerType, Paint paint) {}
+    public boolean hasOverlappingRendering() { return true; }
+    public boolean getHasOverlappingRendering() { return forcedOverlapping != null ? forcedOverlapping : hasOverlappingRendering(); }
+    public void forceHasOverlappingRendering(boolean overlapping) { forcedOverlapping = overlapping; }
 }

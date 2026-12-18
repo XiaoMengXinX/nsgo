@@ -21,6 +21,7 @@ public final class BoxCheck {
     public static void main(String[] args) throws IOException {
         checkDraw();
         checkCoversAndBleeds();
+        checkFadeKeepsOuterShadows();
         DataInputStream in = new DataInputStream(new BufferedInputStream(System.in));
         try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(System.out))) {
             int cases = in.readInt();
@@ -236,6 +237,27 @@ public final class BoxCheck {
         draws = draw(animBorder, 100, 40);
         checkBounds("animated border fill", draws.get(0), 3, 3, 97, 37);
         check(draws.get(1).color == 0xff7f7fff, "animated border rim color: " + Integer.toHexString(draws.get(1).color));
+    }
+
+    /** A view that draws shadows outside its bounds fades each draw, as a layer of its bounds would cut them off. */
+    private static void checkFadeKeepsOuterShadows() {
+        View v = new View();
+        Box box = new Box();
+        v.background = box;
+        Look plain = new Look();
+        plain.background = 0xffffffff;
+        plain.apply(v, box);
+        check(v.forcedOverlapping == null, "a view without outer shadows keeps its overlapping rendering");
+        Look shadowed = plain.copy();
+        Look.Shadow sh = new Look.Shadow();
+        sh.color = 0x40000000;
+        sh.blur = 6f;
+        shadowed.shadows = new Look.Shadow[] {sh};
+        shadowed.opacity = 0.5f;
+        shadowed.apply(v, box);
+        check(Boolean.FALSE.equals(v.forcedOverlapping), "a fading view with outer shadows must not render through a layer");
+        plain.apply(v, box);
+        check(v.getHasOverlappingRendering(), "dropping the outer shadows restores the view's overlapping rendering");
     }
 
     private static View boxedView(Look look, Look applied) {
