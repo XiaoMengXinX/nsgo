@@ -10,12 +10,13 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/logging"
 )
 
-// List renders a long run of rows lazily, as NSH's <List>. By default,
-// it mounts rows within one viewport of the visible ones and reuses
-// cells as rows scroll away. A cell's content is built once; its
-// ListRow changes, updating the content through its bindings.
-// Row sizes start as estimates and are corrected during layout. The
-// core decides offsets, columns, sticky rows and viewability.
+// List renders a long run of rows lazily, as NSH's <List>: by default only the rows
+// within a viewport of the visible ones are mounted, each in a cell that
+// is reused for another row when it scrolls away. A cell's content is
+// built once; its ListRow changes, so the content's bindings update
+// instead of it being rebuilt. Row sizes start as an estimate and are
+// corrected as rows are laid out, so offsets, columns, sticky rows and
+// viewability are all decided in the core.
 //
 // Every scroll view prop of Scroll a list takes (Behavior, the scroll
 // events, refreshing, OffsetValues) applies to its scroll view. Keep a
@@ -906,7 +907,7 @@ func (t *Tree) updateList(v *node) bool {
 	held := t.heldRows(ln, count)
 	keepFirst, keepLast, keepRows := first, last, ok
 	if ln.spec.RetainNearbyRows && st.viewport > 0 {
-		at, margin := st.naturalOffset(), st.viewport*(listOverscan+cullReclaim)
+		at, margin := st.naturalOffset(), st.viewport*(listOverscan+listRetain)
 		keepFirst, keepLast, keepRows = st.itemsIn(at-margin, at+st.viewport+margin)
 	}
 	spares := len(ln.free)

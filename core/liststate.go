@@ -876,6 +876,9 @@ func (s *listState) window() (first, last int, ok bool, sticky []int) {
 // viewports.
 const listOverscan = 1
 
+// listRetain is how much farther than listOverscan a list with RetainNearbyRows keeps rows it has already bound, in viewports.
+const listRetain = 3
+
 // urgentSpan is the natural span whose rows bind in the commit that shows
 // them: the viewport, and ahead of it in the scroll direction twice the
 // last step, what a fling's next frames show. A step longer than the
