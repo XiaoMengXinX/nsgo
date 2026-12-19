@@ -272,10 +272,15 @@ class ImageNode extends FrameLayout {
     private void restoreIfNeeded() {
         if (restoreSample == null) return;
         Bitmap bitmap = ((BitmapDrawable) sourceSharp.image).getBitmap();
-        if (mode == Protocol.RESIZE_COVER && getWidth() <= bitmap.getWidth() && getHeight() <= bitmap.getHeight()) return;
+        if (!restores(mode == Protocol.RESIZE_COVER, getWidth(), getHeight(), bitmap.getWidth(), bitmap.getHeight())) return;
         Consumer<Bitmap> restore = restoreSample;
         restoreSample = null;
         restore.accept(bitmap);
+    }
+
+    // A reduced bitmap serves only a Cover view no larger than it in layout pixels; transforms that magnify the view are not counted.
+    static boolean restores(boolean cover, int width, int height, int bitmapWidth, int bitmapHeight) {
+        return !cover || width > bitmapWidth || height > bitmapHeight;
     }
 
     private void restore(Bitmap bitmap, Encoded data, float scale, ExecutorService decoder) {

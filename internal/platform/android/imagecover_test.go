@@ -8,8 +8,7 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/testhost"
 )
 
-// Exercise the runtime decoder on a JVM. Capture the options it sends to
-// BitmapFactory and the original dimensions it sends back to the app.
+// Exercise the runtime decoder on a JVM. Capture the options it sends to BitmapFactory and the original dimensions it sends back to the app, and check when a view gives up its reduced Cover bitmap.
 func TestImageCoverDecode(t *testing.T) {
 	testhost.RequireSource(t)
 	source, err := os.ReadFile("java/dev/oneo/nsgo/ImageNode.java")
@@ -20,6 +19,11 @@ func TestImageCoverDecode(t *testing.T) {
 	method, _, found := strings.Cut(rest, "\n    }\n")
 	if !ok || !found {
 		t.Fatal("missing ImageNode.decode")
+	}
+	_, rest, ok = strings.Cut(string(source), "static boolean restores(")
+	restores, _, found := strings.Cut(rest, "\n    }\n")
+	if !ok || !found {
+		t.Fatal("missing ImageNode.restores")
 	}
 	runJava(t, "CoverCheck", `package dev.oneo.nsgo;
 import java.io.IOException;
@@ -52,6 +56,8 @@ class CoverCheck {
     }
     static Bitmap decode(`+method+`
     }
+    static boolean restores(`+restores+`
+    }
     static void check(int w, int h, boolean cover, int sample, int from, int to, int density) throws IOException {
         Encoded source = new Encoded();
         Decoded result = new Decoded();
@@ -70,6 +76,10 @@ class CoverCheck {
         check(800, 200, true, 1, 0, 0, 320);
         check(120, 180, false, 4, 0, 0, 80);
         check(Integer.MAX_VALUE, Integer.MAX_VALUE, true, 1, 0, 0, 320);
+        if (restores(true, 387, 580, 387, 581) || restores(true, 387, 581, 387, 581)
+                || !restores(true, 388, 581, 387, 581) || !restores(true, 387, 582, 387, 581)
+                || !restores(false, 100, 100, 387, 581))
+            throw new AssertionError("restores");
         System.out.println("ok");
     }
 }`)
