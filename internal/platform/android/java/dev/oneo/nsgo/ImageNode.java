@@ -25,6 +25,8 @@ import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.ExecutorService;
+import java.util.function.Consumer;
 
 /**
  * An image node: its placeholder under its source, each an ImageView
@@ -48,6 +50,7 @@ class ImageNode extends FrameLayout {
     private Bitmap pixels;
     private int fade = DEFAULT_FADE;
     private int mode = Protocol.RESIZE_COVER;
+    private Consumer<Bitmap> restoreSample;
     /** The position on each axis: a fraction of the free space plus pixels. */
     private float xFraction = 0.5f, x, yFraction = 0.5f, y;
     /**
@@ -120,7 +123,11 @@ class ImageNode extends FrameLayout {
             setSampling(placeholder.getDrawable());
             setSampling(source.getDrawable());
         }
-        if (request == this.request) return;
+        if (request == this.request) {
+            if (refit) restoreIfNeeded();
+            return;
+        }
+        restoreSample = null;
         this.request = request;
         loaded = false;
         pixels = null;
@@ -143,6 +150,7 @@ class ImageNode extends FrameLayout {
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
+        restoreIfNeeded();
         fit(placeholder);
         fit(source);
     }
@@ -243,12 +251,45 @@ class ImageNode extends FrameLayout {
         if (!loaded) show(placeholder, image);
     }
 
+    // A file or asset can be read again without retaining encoded bytes in the view.
+    boolean reduceCover(Encoded data) {
+        return mode == Protocol.RESIZE_COVER && data.bytes == null;
+    }
+
     /** Fades the source in, dropping the placeholder once it covers it. */
-    void showSource(Drawable image) {
+    void showSource(Decoded image, Encoded data, float scale, ExecutorService decoder) {
         loaded = true;
-        show(source, image);
+        show(source, image.drawable);
+        if (image.reduced) {
+            restoreSample = bitmap -> restore(bitmap, data, scale, decoder);
+            restoreIfNeeded();
+        }
         source.setAlpha(0f);
         source.animate().alpha(1f).setDuration(fade).withEndAction(() -> show(placeholder, null));
+    }
+
+    // Restore the usual power-of-two sample once, even during an animated resize.
+    private void restoreIfNeeded() {
+        if (restoreSample == null) return;
+        Bitmap bitmap = ((BitmapDrawable) sourceSharp.image).getBitmap();
+        if (mode == Protocol.RESIZE_COVER && getWidth() <= bitmap.getWidth() && getHeight() <= bitmap.getHeight()) return;
+        Consumer<Bitmap> restore = restoreSample;
+        restoreSample = null;
+        restore.accept(bitmap);
+    }
+
+    private void restore(Bitmap bitmap, Encoded data, float scale, ExecutorService decoder) {
+        if (decoder.isShutdown()) return;
+        int current = request;
+        int w = Math.max(getWidth(), bitmap.getWidth()), h = Math.max(getHeight(), bitmap.getHeight());
+        decoder.execute(() -> {
+            if (request != current) return;
+            Decoded image = decodeDrawable(getContext(), data, scale, w, h, true, false);
+            // The file may have left the cache. Keep the old image until its replacement is ready.
+            if (image != null) post(() -> {
+                if (request == current) show(source, image.drawable);
+            });
+        });
     }
 
     /** Replaces the pixels in place, with no decoder, fade or load events. */
@@ -297,6 +338,7 @@ class ImageNode extends FrameLayout {
     static final class Decoded {
         Drawable drawable;
         int width, height;
+        boolean reduced;
     }
 
     /**
@@ -361,7 +403,7 @@ class ImageNode extends FrameLayout {
      * height pixels. When still is true, only frame 0 is decoded as a static
      * BitmapDrawable. Null when data is no image or cannot be read.
      */
-    static Decoded decodeDrawable(Context context, Encoded data, float scale, int width, int height, boolean still) {
+    static Decoded decodeDrawable(Context context, Encoded data, float scale, int width, int height, boolean still, boolean cover) {
         Decoded d = new Decoded();
         try {
             if (!still && animatable(data.head(21))) {
@@ -385,12 +427,9 @@ class ImageNode extends FrameLayout {
                     // Leave it to BitmapFactory.
                 }
             }
-            int[] size = new int[2];
-            Bitmap bitmap = decode(data, scale, width, height, size);
+            Bitmap bitmap = decode(data, scale, width, height, cover, d);
             if (bitmap == null) return null;
             d.drawable = new BitmapDrawable(context.getResources(), bitmap);
-            d.width = size[0];
-            d.height = size[1];
             return d;
         } catch (IOException e) {
             return null;
@@ -409,17 +448,17 @@ class ImageNode extends FrameLayout {
 
     /**
      * Decodes an image off the UI thread, sampled down while it stays at
-     * least width by height pixels, and puts its size in pixels in size.
+     * least width by height pixels, and reports the original pixel size.
      * Its density makes a point of the drawable scale of its pixels, as
      * "@2x" files declare. Null when data is no image.
      */
-    static Bitmap decode(Encoded data, float scale, int width, int height, int[] size) throws IOException {
+    static Bitmap decode(Encoded data, float scale, int width, int height, boolean cover, Decoded result) throws IOException {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inJustDecodeBounds = true;
         data.decode(options);
         if (options.outWidth <= 0 || options.outHeight <= 0) return null;
-        size[0] = options.outWidth;
-        size[1] = options.outHeight;
+        result.width = options.outWidth;
+        result.height = options.outHeight;
         int sample = 1;
         while (options.outWidth / (sample * 2) >= Math.max(width, 1)
                 && options.outHeight / (sample * 2) >= Math.max(height, 1)) {
@@ -427,8 +466,20 @@ class ImageNode extends FrameLayout {
         }
         options.inJustDecodeBounds = false;
         options.inSampleSize = sample;
+        // Let the decoder finish the fractional reduction between power-of-two samples.
+        int w = result.width / sample, h = result.height / sample;
+        if (cover && width < w && height < h) {
+            result.reduced = true;
+            boolean fitWidth = (long) width * h >= (long) height * w;
+            options.inDensity = fitWidth ? w : h;
+            options.inTargetDensity = fitWidth ? width : height;
+            scale *= (float) options.inTargetDensity / options.inDensity;
+        }
         Bitmap bitmap = data.decode(options);
-        if (bitmap != null) bitmap.setDensity(Math.max(1, Math.round(DisplayMetrics.DENSITY_DEFAULT * scale / sample)));
+        if (bitmap != null) {
+            bitmap.setDensity(Math.max(1, Math.round(DisplayMetrics.DENSITY_DEFAULT * scale / sample)));
+            if (result.reduced) bitmap.prepareToDraw();
+        }
         return bitmap;
     }
 }

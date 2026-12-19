@@ -3153,11 +3153,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             // Nearest-neighbor scaling needs the original raster pixels.
             boolean nearest = n.image.nearest;
             boolean still = n.image.still;
+            boolean cover = part == Protocol.IMAGE_SOURCE && n.image.reduceCover(encoded);
             int width = nearest ? Integer.MAX_VALUE : (lp != null && lp.width > 0 ? lp.width : screen.widthPixels);
             int height = nearest ? Integer.MAX_VALUE : (lp != null && lp.height > 0 ? lp.height : screen.heightPixels);
             decoder.execute(() -> {
                 if (n.image.request != request) return;
-                ImageNode.Decoded image = ImageNode.decodeDrawable(getContext(), encoded, scale, width, height, still);
+                ImageNode.Decoded image = ImageNode.decodeDrawable(getContext(), encoded, scale, width, height, still, cover);
                 ui.post(() -> {
                     if (nodes.get(id) != n || n.image.request != request) return;
                     if (part == Protocol.IMAGE_PLACEHOLDER) {
@@ -3167,7 +3168,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     if (image == null) {
                         report(n, Protocol.EVENT_ERROR, 0, 0, "the image cannot be decoded");
                     } else {
-                        n.image.showSource(image.drawable);
+                        n.image.showSource(image, encoded, scale, decoder);
                         if (n.has(Protocol.EVENT_LOAD)) {
                             boolean given = reportWidth > 0 && reportHeight > 0;
                             event(Protocol.EVENT_LOAD, id, 0, 0, 0, "", given ? reportWidth : image.width,
