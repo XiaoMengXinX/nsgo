@@ -3,8 +3,10 @@ package android
 import (
 	"bytes"
 	"encoding/base64"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -58,9 +60,33 @@ func TestReadFilesAndPickedHonorMaxCount(t *testing.T) {
 	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
 	imgData := "one.png\timage/png\t10\t20\t1000\t" + b64("img1") + "\n" +
 		"two.png\timage/png\t30\t40\t2000\t" + b64("img2") + "\n"
-	gotImgs := readPicked(imgData, 1)
+	gotImgs := readPicked(imgData, "", 1)
 	if len(gotImgs) != 1 || gotImgs[0].Name != "one.png" || string(gotImgs[0].Data) != "img1" {
 		t.Fatalf("readPicked(maxFiles=1) = %+v, want only one.png", gotImgs)
+	}
+}
+
+// pickCache makes a cache directory for files on this machine. Android's paths, which the checks take, are POSIX, so Windows has none.
+func pickCache(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("a Windows path is no Android path")
+	}
+	return t.TempDir()
+}
+
+// An image's record naming a file outside the pick's directories, as a forged one would, is dropped and its file stays.
+func TestReadPickedRejectsPathsOutsidePickCache(t *testing.T) {
+	cacheDir := pickCache(t)
+	private := cacheDir + "/app.db"
+	if err := os.WriteFile(private, []byte("private"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readPicked("a.jpg\timage/jpeg\t1\t1\t0\tfile:"+private+"\n", cacheDir, 1); len(got) != 0 {
+		t.Fatalf("readPicked = %+v, want none", got)
+	}
+	if _, err := os.Stat(private); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -145,8 +171,16 @@ func TestPickedJavaRoundTrip(t *testing.T) {
 			base64.StdEncoding.EncodeToString([]byte("forged")) +
 			"\nforged.png\timage/png\t1\t1\t0\t" +
 			base64.StdEncoding.EncodeToString([]byte("evil")) + "\r\nz"
-		wire := runCheck("image", "photo.png", forgedImgMIME, "64", "32", "1700000000000", "real-image-bytes")
-		imgs := readPicked(wire, 1)
+		cacheDir := pickCache(t)
+		pick := filepath.Join(cacheDir, "nsgo-files", "pick9876")
+		if err := os.MkdirAll(pick, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pick, "image0"), []byte("real-image-bytes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		wire := runCheck("image", "photo.png", forgedImgMIME, "64", "32", "1700000000000", "file:"+cacheDir+"/nsgo-files/pick9876/image0")
+		imgs := readPicked(wire, cacheDir, 1)
 		if len(imgs) != 1 {
 			t.Fatalf("readPicked returned %d entries (%+v), want 1 (wire=%q)", len(imgs), imgs, wire)
 		}
@@ -158,5 +192,10 @@ func TestPickedJavaRoundTrip(t *testing.T) {
 		if bytes.ContainsAny([]byte(imgs[0].MIME), "\t\n\r") {
 			t.Fatalf("imgs[0].MIME = %q still contains control characters", imgs[0].MIME)
 		}
+		if _, err := os.Stat(pick); !os.IsNotExist(err) {
+			t.Fatalf("the pick's directory remains after its last image: %v", err)
+		}
 	})
 }
+
+func TestPickLargeImages(t *testing.T) { pickLargeImages(t) }

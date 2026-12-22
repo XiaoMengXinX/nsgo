@@ -2831,8 +2831,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         java.util.List<android.net.Uri> uris = result == Activity.RESULT_OK ? Services.picked(data, p)
                 : new java.util.ArrayList<>();
         Context context = getContext().getApplicationContext();
+        boolean inline = engine.remote();
         // Reading and encoding photos takes a while: off the UI thread.
-        new Thread(() -> answerPick(p, Services.prepare(context, uris, p), "", uris.size()), "nsgo-pick").start();
+        new Thread(() -> answerPick(p, Services.prepare(context, uris, p, inline), "", uris.size()), "nsgo-pick").start();
     }
 
     private void answerPick(Services.Pick p, String files) {
@@ -2948,12 +2949,13 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             return;
         }
         Context context = getContext().getApplicationContext();
+        boolean inline = engine.remote();
         new Thread(() -> {
             String files = "";
             try {
                 java.util.List<android.net.Uri> uris = new java.util.ArrayList<>();
                 uris.add(Services.photoURI(context, f));
-                files = Services.prepare(context, uris, p);
+                files = Services.prepare(context, uris, p, inline);
             } catch (java.io.IOException e) {
                 // Answered with nothing, as a photo that cannot be read.
             } finally {

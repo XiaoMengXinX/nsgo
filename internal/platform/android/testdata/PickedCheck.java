@@ -26,8 +26,8 @@ public final class PickedCheck {
                     int w = Integer.parseInt(args[i++]);
                     int h = Integer.parseInt(args[i++]);
                     long modified = Long.parseLong(args[i++]);
-                    byte[] bytes = args[i++].getBytes(StandardCharsets.UTF_8);
-                    Protocol.appendPickedImage(data, name, mime, w, h, modified, bytes);
+                    String content = args[i++];
+                    Protocol.appendPickedImage(data, name, mime, w, h, modified, content);
                     break;
                 }
                 default:

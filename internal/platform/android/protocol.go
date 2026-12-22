@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"net/url"
+	"os"
 	"path"
 	"slices"
 	"strconv"
@@ -1534,9 +1535,12 @@ func readPaste(text, data string) *driver.PasteEvent {
 
 // readPicked reads the files an EventPick carries in its data, one per
 // line: the name, the MIME type, the width, the height, the time it was
-// last changed in milliseconds and the bytes in base64. When maxFiles > 0,
-// any extra records beyond the number of URIs picked are dropped.
-func readPicked(data string, maxFiles int) []driver.PickedFile {
+// last changed in milliseconds and the bytes: "file:" and the path of the
+// file in Java's pick cache that holds them, which it removes, or base64,
+// from a runtime older than the engine or on another machine. When
+// maxFiles > 0, any extra records beyond the number of URIs picked are
+// dropped.
+func readPicked(data, cacheDir string, maxFiles int) []driver.PickedFile {
 	var files []driver.PickedFile
 	for line := range strings.SplitSeq(data, "\n") {
 		if maxFiles > 0 && len(files) >= maxFiles {
@@ -1546,13 +1550,26 @@ func readPicked(data string, maxFiles int) []driver.PickedFile {
 		if len(f) != 6 {
 			continue
 		}
-		b, err := base64.StdEncoding.DecodeString(f[5])
-		if err != nil {
+		var file driver.PickedFile
+		if p, ok := strings.CutPrefix(f[5], "file:"); ok {
+			if p, ok = pickedCachePath(cacheDir, p); !ok {
+				continue
+			}
+			file, ok = driver.ReadPickedFile(p)
+			os.Remove(p)
+			os.Remove(path.Dir(p)) // fails until its last image is read
+			if !ok {
+				continue
+			}
+			file.Modified = time.Time{}
+		} else if b, err := base64.StdEncoding.DecodeString(f[5]); err == nil {
+			file.Data = b
+		} else {
 			continue
 		}
 		w, _ := strconv.Atoi(f[2])
 		h, _ := strconv.Atoi(f[3])
-		file := driver.PickedFile{Name: f[0], MIME: f[1], Data: b, Size: driver.Size{Width: driver.Points(w), Height: driver.Points(h)}}
+		file.Name, file.MIME, file.Size = f[0], f[1], driver.Size{Width: driver.Points(w), Height: driver.Points(h)}
 		if ms, _ := strconv.ParseInt(f[4], 10, 64); ms > 0 {
 			file.Modified = time.UnixMilli(ms)
 		}

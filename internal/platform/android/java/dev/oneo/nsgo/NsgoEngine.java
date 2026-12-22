@@ -359,6 +359,11 @@ public final class NsgoEngine {
         liveActions.put(liveActionToken, this);
     }
 
+    /** Whether the Go process runs on the development machine, which cannot read the device's files. */
+    boolean remote() {
+        return socket != null;
+    }
+
     /** Starts serving the host process over its adb-forwarded socket. */
     synchronized void start(LocalSocket peer) throws IOException {
         if (!canStart()) throw new IllegalStateException("engine already started");

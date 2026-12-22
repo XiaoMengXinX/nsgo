@@ -563,6 +563,16 @@ final class TestAgent {
                 ui.post(check[0]);
                 return;
             }
+            case "pick-images": {
+                // Prepares the files at paths as the photo picker's images, off the UI thread as a pick does, and answers with EventPick's data.
+                JSONArray paths = op.getJSONArray("paths");
+                List<android.net.Uri> uris = new ArrayList<>();
+                for (int i = 0; i < paths.length(); i++) uris.add(android.net.Uri.fromFile(new java.io.File(paths.getString(i))));
+                Services.Pick pick = new Services.Pick(0, uris.size(), op.optInt("maxDimension"), 0, true);
+                Context context = view.getContext().getApplicationContext();
+                new Thread(() -> view.testReply(id, "", Services.prepare(context, uris, pick, false)), "nsgo-pick").start();
+                return;
+            }
             case "select-tab":
                 view.inputGate.enterScripted();
                 try {

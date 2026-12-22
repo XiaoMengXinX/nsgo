@@ -785,7 +785,7 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 			case driver.EventClipboard:
 				readClipboard(&ev, data)
 			case driver.EventPick:
-				ev.Data, ev.Index = readPicked(data, ev.Index), 0
+				ev.Data, ev.Index = readPicked(data, s.pickCacheDir(), ev.Index), 0
 			case driver.EventSpeak:
 				if fn, ok := andSpeaks.Get(); ok {
 					ev.Data, ev.Text, ev.Index = fn(ev, data), "", 0

@@ -25,7 +25,6 @@ import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.Base64;
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.File;
@@ -966,22 +965,24 @@ final class Services {
         }
     }
 
+    /** Makes a directory of its own in the cache's FILES_DIR. */
+    private static File filesDir(Context context, String prefix) throws IOException {
+        File base = new File(context.getCacheDir(), FILES_DIR);
+        if (!base.isDirectory() && !base.mkdirs()) throw new IOException("cannot make " + base);
+        return java.nio.file.Files.createTempDirectory(base.toPath(), prefix).toFile();
+    }
+
     /** Streams documents into a private cache directory with their display names. */
     static List<CachedFile> copyToCache(Context context, List<Uri> uris, String prefix) throws IOException {
         ContentResolver resolver = context.getContentResolver();
-        File base = new File(context.getCacheDir(), FILES_DIR);
-        if (!base.isDirectory() && !base.mkdirs()) throw new IOException("cannot make " + base);
-        File dir = java.nio.file.Files.createTempDirectory(base.toPath(), prefix).toFile();
+        File dir = filesDir(context, prefix);
         List<CachedFile> files = new ArrayList<>();
         try {
             for (Uri uri : uris) {
                 String name = displayName(resolver, uri);
                 File to = new File(dir, name);
                 for (int n = 2; to.exists(); n++) to = new File(dir, n + " " + name);
-                try (InputStream in = resolver.openInputStream(uri); OutputStream o = new FileOutputStream(to)) {
-                    if (in == null) throw new IOException("no stream for " + uri);
-                    copy(in, o);
-                }
+                copy(resolver, uri, to);
                 String mime = resolver.getType(uri);
                 files.add(new CachedFile(name,
                         mime == null ? "" : Protocol.sanitizeField(mime.toLowerCase(java.util.Locale.ROOT)),
@@ -1086,6 +1087,13 @@ final class Services {
         }
     }
 
+    private static void copy(ContentResolver resolver, Uri uri, File to) throws IOException {
+        try (InputStream in = resolver.openInputStream(uri); OutputStream out = new FileOutputStream(to)) {
+            if (in == null) throw new IOException("no stream for " + uri);
+            copy(in, out);
+        }
+    }
+
     private static void copy(InputStream in, OutputStream out) throws IOException {
         byte[] buf = new byte[1 << 16];
         for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
@@ -1100,15 +1108,27 @@ final class Services {
     /**
      * Reads and prepares the images picked as the pick asks, as Go's
      * PickRequest.Encoding decides: lines of the name, type, width,
-     * height, modification time in milliseconds (0: unknown) and bytes in
-     * base64.
+     * height, modification time in milliseconds (0: unknown) and the file
+     * in a new directory of the cache that holds its bytes, which the Go
+     * process reads and removes. The bytes never enter the Java heap, whose
+     * limit a few photos reach, unless inline asks for them, for a Go
+     * process on another machine.
      */
-    static String prepare(Context context, List<Uri> uris, Pick p) {
+    static String prepare(Context context, List<Uri> uris, Pick p, boolean inline) {
         ContentResolver resolver = context.getContentResolver();
         StringBuilder out = new StringBuilder();
-        for (Uri uri : uris) {
+        File dir;
+        try {
+            dir = filesDir(context, "pick");
+        } catch (IOException e) {
+            return ""; // no room to read the images into
+        }
+        for (int i = 0; i < uris.size(); i++) {
+            Uri uri = uris.get(i);
+            File file = new File(dir, "image" + i);
+            int record = out.length();
             try {
-                byte[] bytes = read(resolver, uri);
+                copy(resolver, uri, file);
                 String mime = resolver.getType(uri);
                 if (mime == null) mime = "";
                 mime = Protocol.sanitizeField(mime.toLowerCase(java.util.Locale.ROOT));
@@ -1126,9 +1146,9 @@ final class Services {
                 }
                 BitmapFactory.Options bounds = new BitmapFactory.Options();
                 bounds.inJustDecodeBounds = true;
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+                BitmapFactory.decodeFile(file.getPath(), bounds);
                 int w = bounds.outWidth, h = bounds.outHeight;
-                if (turned(bytes)) {
+                if (turned(file)) {
                     int t = w;
                     w = h;
                     h = t;
@@ -1139,7 +1159,7 @@ final class Services {
                 boolean encode = scale || !p.current && foreign || p.quality > 0 && jpeg;
                 if (encode) {
                     final int max = p.maxDimension;
-                    Bitmap bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes)),
+                    Bitmap bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file),
                             (decoder, info, source) -> {
                                 decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
                                 int iw = info.getSize().getWidth(), ih = info.getSize().getHeight();
@@ -1149,28 +1169,36 @@ final class Services {
                                             Math.max(1, Math.round((float) ih * max / longer)));
                                 }
                             });
-                    ByteArrayOutputStream b = new ByteArrayOutputStream();
                     boolean asPNG = png && scale;
                     float quality = p.quality > 0 ? Math.min(p.quality, 1f) : 0.9f;
-                    bitmap.compress(asPNG ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG,
-                            Math.round(quality * 100), b);
-                    bytes = b.toByteArray();
+                    try (OutputStream o = new FileOutputStream(file)) {
+                        if (!bitmap.compress(asPNG ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG,
+                                Math.round(quality * 100), o)) throw new IOException("cannot write " + file);
+                    }
                     mime = asPNG ? "image/png" : "image/jpeg";
                     w = bitmap.getWidth();
                     h = bitmap.getHeight();
                 }
-                Protocol.appendPickedImage(out, name, mime, w, h, modified, bytes);
-            } catch (IOException | RuntimeException e) {
-                // An image that cannot be read or decoded is left out.
+                String content = "file:" + file.getPath();
+                if (inline) {
+                    content = Base64.encodeToString(java.nio.file.Files.readAllBytes(file.toPath()), Base64.NO_WRAP);
+                    file.delete();
+                }
+                Protocol.appendPickedImage(out, name, mime, w, h, modified, content);
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                // An image that cannot be read or decoded is left out, as is one whose pixels ImageDecoder finds no memory for.
+                out.setLength(record);
+                file.delete();
             }
         }
+        dir.delete(); // only when no image is left in it
         return out.toString();
     }
 
     /** Whether an image's EXIF orientation turns it a quarter. */
-    private static boolean turned(byte[] bytes) {
+    private static boolean turned(File file) {
         try {
-            int o = new ExifInterface(new ByteArrayInputStream(bytes))
+            int o = new ExifInterface(file.getPath())
                     .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
             return o >= ExifInterface.ORIENTATION_TRANSPOSE && o <= ExifInterface.ORIENTATION_ROTATE_270;
         } catch (IOException | RuntimeException e) {

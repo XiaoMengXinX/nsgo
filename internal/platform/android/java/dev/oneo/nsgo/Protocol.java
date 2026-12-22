@@ -1488,14 +1488,13 @@ final class Protocol {
                 .append(sanitizeField(path)).append('\n');
     }
 
-    /** Encodes a prepared picked image as a tab-separated line in EventPick's data, as Go's readPicked reads it. */
+    /** Encodes a prepared picked image as a tab-separated line in EventPick's data, as Go's readPicked reads it; content is "file:" and the path of the file in FILES_DIR that holds its bytes, or the bytes in base64. */
     static void appendPickedImage(StringBuilder data, String name, String mime, int width, int height,
-            long modifiedMillis, byte[] bytes) {
+            long modifiedMillis, String content) {
         data.append(sanitizeField(name)).append('\t')
                 .append(sanitizeField(mime)).append('\t')
                 .append(width).append('\t').append(height).append('\t')
                 .append(modifiedMillis).append('\t')
-                .append(java.util.Base64.getEncoder().encodeToString(bytes == null ? new byte[0] : bytes))
-                .append('\n');
+                .append(sanitizeField(content)).append('\n');
     }
 }

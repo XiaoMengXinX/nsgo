@@ -98,7 +98,7 @@ Windows checks the registry first because the shell asks the user for an app for
 | iOS | `PHPickerViewController`, ordered, no permission | ImageIO |
 | tvOS | None; answers with no images before loading PhotosUI | — |
 | macOS | An `NSOpenPanel`, a sheet while its owner is visible, otherwise standalone | ImageIO |
-| Android | The Photo Picker from API 33 (30 with its extension), else the documents UI | `ImageDecoder` in `Services.java` |
+| Android | The Photo Picker from API 33 (30 with its extension), else the documents UI | `ImageDecoder` in `Services.java`, which hands each image over as a file in the cache's `nsgo-files`, so its bytes stay out of the Java heap |
 | Windows | `GetOpenFileNameW`, from a message of its own | `internal/platform/picked` |
 | Linux | `GtkFileDialog` | `internal/platform/picked` |
 | Web | `<input type=file>`, which needs the press's user activation | The browser's codecs, through `createImageBitmap` and a canvas (`web/picked.go`) |
