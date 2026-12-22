@@ -24,6 +24,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
@@ -420,7 +421,7 @@ class ImageNode extends FrameLayout {
         try {
             if (!still && animatable(data.head(21))) {
                 try {
-                    Drawable drawable = ImageDecoder.decodeDrawable(data.source(),
+                    Drawable drawable = decodeAnimated(context, data,
                             (decoder, info, src) -> {
                                 d.width = info.getSize().getWidth();
                                 d.height = info.getSize().getHeight();
@@ -445,6 +446,23 @@ class ImageNode extends FrameLayout {
             return d;
         } catch (IOException e) {
             return null;
+        }
+    }
+
+    /**
+     * Decodes with ImageDecoder. Before Android 11 the thread that decodes
+     * an AnimatedImageDrawable's later frames is not attached to the VM, and
+     * reading Java bytes there aborts the process, so it reads them from a
+     * file, which the drawable keeps open once deleted.
+     */
+    private static Drawable decodeAnimated(Context context, Encoded data, ImageDecoder.OnHeaderDecodedListener listener) throws IOException {
+        if (data.bytes == null || Build.VERSION.SDK_INT >= 30) return ImageDecoder.decodeDrawable(data.source(), listener);
+        File file = File.createTempFile("nsgo-image", null, context.getCacheDir());
+        try {
+            Files.write(file.toPath(), data.bytes);
+            return ImageDecoder.decodeDrawable(ImageDecoder.createSource(file), listener);
+        } finally {
+            file.delete();
         }
     }
 
