@@ -1,6 +1,7 @@
 package core
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
@@ -221,4 +222,54 @@ func TestDynamicInputHandOnKeepsControlledValuesAndForms(t *testing.T) {
 	if k := kinds(b); k[driver.ItemCreate] != 1 || k[driver.ItemDelete] != 1 {
 		t.Fatalf("batch %v", k)
 	}
+}
+
+func TestDynamicKeepsTheHover(t *testing.T) {
+	var run *Signal[int]
+	var heard []string
+	h := newHost(t, Size{Width: 200, Height: 200}, func(cx *Scope) Node {
+		run = NewSignal(cx, 0)
+		return View{Children: []Node{Dynamic(func(cx *Scope) Node {
+			run.Get()
+			return View{TestID: "button", Style: Style{Group: "button", Opacity: Alpha(0.5), Hover: &Style{Opacity: Alpha(1)}},
+				OnMouseEnter: func(MouseEvent) { heard = append(heard, "enter") },
+				OnMouseLeave: func(MouseEvent) { heard = append(heard, "leave") },
+				Children: []Node{
+					View{TestID: "layer", Style: Style{Opacity: Alpha(0.5), GroupStyle: &GroupStyle{Name: "button", Hover: &Style{Opacity: Alpha(1)}}}},
+				}}
+		})}}
+	})
+	defer h.root.Dispose()
+	h.commit()
+	check := func(when string, want float32) {
+		t.Helper()
+		for _, id := range []string{"button", "layer"} {
+			if got := h.find(id).sent.viewStyle.Opacity; got != want {
+				t.Fatalf("%s: %s has opacity %v, want %v", when, id, got, want)
+			}
+		}
+	}
+	button := h.find("button")
+	id := button.id
+	h.tree.Dispatch(driver.Event{Kind: driver.EventMouseEnter, ID: id})
+	h.commit()
+	check("hovered", 1)
+
+	run.Set(1)
+	h.commit()
+	if now := h.find("button"); now == button || now.id != id {
+		t.Fatalf("the button's view went: id %d -> %d", id, now.id)
+	}
+	check("after the run", 1)
+
+	h.tree.Dispatch(driver.Event{Kind: driver.EventMouseLeave, ID: id})
+	h.commit()
+	check("after the leave", 0.5)
+	if !slices.Equal(heard, []string{"enter", "leave"}) {
+		t.Fatalf("heard %v, want one enter and one leave", heard)
+	}
+
+	run.Set(2)
+	h.commit()
+	check("a run away from the pointer", 0.5)
 }

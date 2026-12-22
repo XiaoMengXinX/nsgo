@@ -165,6 +165,11 @@ func (t *Tree) takeView(o, n *node) {
 		t.markResolve(n) // a multiline field measures its value
 	}
 	t.takeFocus(o, n)
+	if o.states&stateHovered != 0 {
+		// The pointer stays over the view, whose platform reports no
+		// second enter: n is hovered until the leave.
+		t.setState(n, stateHovered, true)
+	}
 	o.flags |= flagHandedOn
 	n.childrenDirty = true
 	t.mark(n)
