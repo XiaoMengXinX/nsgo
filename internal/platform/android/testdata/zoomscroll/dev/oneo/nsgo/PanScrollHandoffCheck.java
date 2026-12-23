@@ -96,6 +96,8 @@ public final class PanScrollHandoffCheck {
             }
         };
         outerPan.addView(frame);
+        // Without a pull to refresh, which starts ScrollView's touch as it takes one over.
+        vScroll.configure(config(false, false));
 
         vScroll.disallowOnTouch = true;
         sawClaiming[0] = false;

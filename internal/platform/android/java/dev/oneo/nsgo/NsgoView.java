@@ -4976,7 +4976,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         Node n = byView.get(view);
         int action = e.getActionMasked();
         boolean isDown = action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN;
-        return TouchOcclusion.canDispatch(n == null ? 0 : n.pointerEvents, view instanceof Layer,
+        return action == MotionEvent.ACTION_CANCEL || TouchOcclusion.canDispatch(n == null ? 0 : n.pointerEvents, view instanceof Layer,
                 view.getAlpha(), isDown, onDownHitPath(view), false);
     }
 
@@ -9668,12 +9668,13 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             return true;
         } : null);
         view.setOnTouchListener(press || longPress || downUp ? (v, e) -> {
-            if (v instanceof Group ? !((Group) v).ownTouch()
-                    : (n.pointerEvents == Protocol.POINTER_EVENTS_NONE || n.pointerEvents == Protocol.POINTER_EVENTS_BOX_NONE)) {
-                return false;
-            }
             int action = e.getActionMasked();
-            if (v instanceof TextNode && action == MotionEvent.ACTION_DOWN && !((TextNode) v).takesTouchAt(e.getX(), e.getY())) {
+            // A press it has still ends once the view takes no more, and one that ended does not end again.
+            if (action == MotionEvent.ACTION_DOWN
+                    ? (v instanceof Group ? !((Group) v).ownTouch()
+                            : n.pointerEvents == Protocol.POINTER_EVENTS_NONE || n.pointerEvents == Protocol.POINTER_EVENTS_BOX_NONE)
+                        || (v instanceof TextNode && !((TextNode) v).takesTouchAt(e.getX(), e.getY()))
+                    : !n.touching) {
                 return false;
             }
             if (action == MotionEvent.ACTION_DOWN && Mouse.auxiliary(e)) {
@@ -9705,7 +9706,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     // where it began.
                     v.cancelLongPress();
                 }
-            } else if (n.touching && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)) {
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 if (action == MotionEvent.ACTION_CANCEL) lastPressID = 0;
                 n.touching = false;
                 boolean timing = n.longTimer != null;
@@ -9781,8 +9782,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             actionLabels[i] = Protocol.readString(in);
         }
         n.setActions(actionNames, actionLabels);
-        n.pointerEvents = in.readUnsignedByte();
-        if (n.view instanceof ScrollEdges) ((ScrollEdges) n.view).pointerEvents = n.pointerEvents;
+        int pointerEvents = in.readUnsignedByte();
+        boolean closes = pointerEvents == Protocol.POINTER_EVENTS_NONE && n.pointerEvents != pointerEvents;
+        n.pointerEvents = pointerEvents;
+        if (n.view instanceof ScrollEdges) ((ScrollEdges) n.view).pointerEvents = pointerEvents;
+        // The views a touch is on hear it end here, or a long press would still come and a drag go on into the next touch.
+        if (closes) cancelTouch(n.view::dispatchTouchEvent);
         n.slop = new float[] {in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat()};
         n.delayLongPress = in.readInt();
         int ripple = in.readUnsignedByte();
@@ -10228,8 +10233,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         /** Scroll-target drag handoff state (View.ScrollTarget). */
         private View scrollTargetView;
         private boolean scrollTargetForwarding;
+        private int scrollTargetPointer;
         private float scrollTargetDownX, scrollTargetDownY;
-        private long scrollTargetDownTime;
         private final int[] scrollLocSelf = new int[2];
         private final int[] scrollLocTarget = new int[2];
 
@@ -10272,7 +10277,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             int action = e.getActionMasked();
             boolean isDown = action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN;
             int idx = isDown ? e.getActionIndex() : 0;
-            if (!TouchOcclusion.canDispatch(node == null ? 0 : node.pointerEvents, false, getAlpha(),
+            // A touch it has still ends once the view takes no more.
+            if (action != MotionEvent.ACTION_CANCEL
+                    && !TouchOcclusion.canDispatch(node == null ? 0 : node.pointerEvents, false, getAlpha(),
                     isDown, onDownHitPath(this), isDown && Box.cutsOut(this, e.getX(idx), e.getY(idx)))) {
                 return false;
             }
@@ -10313,12 +10320,16 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 routeTaken = true;
                 MotionEvent cancel = MotionEvent.obtain(e);
                 cancel.setAction(MotionEvent.ACTION_CANCEL);
-                for (int i = 0; i < routes.size(); i++) {
-                    if (routes.indexOfValue(routes.valueAt(i)) == i) deliver(routes.valueAt(i), cancel);
-                }
+                cancelRoutes(cancel);
                 if (landed.size() > 0) super.dispatchTouchEvent(cancel);
                 cancel.recycle();
                 return onTouchEvent(e);
+            }
+            if (action == MotionEvent.ACTION_CANCEL) {
+                // It ends every finger, also those it does not name: cancelTouch's has one.
+                cancelRoutes(e);
+                super.dispatchTouchEvent(e);
+                return true;
             }
             int landingId = delivered ? e.getPointerId(e.getActionIndex()) : -1;
             for (int i = 0; i < routes.size(); i++) {
@@ -10341,6 +10352,13 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 landed.remove(e.getPointerId(e.getActionIndex()));
             }
             return true;
+        }
+
+        /** Hands the cancel e to each child that has fingers by its slop or area. */
+        private void cancelRoutes(MotionEvent e) {
+            for (int i = 0; i < routes.size(); i++) {
+                if (routes.indexOfValue(routes.valueAt(i)) == i) deliver(routes.valueAt(i), e);
+            }
         }
 
         /** How many fingers child has by its slop or area. */
@@ -10467,10 +10485,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             if (node == null || node.scrollTarget == 0) return null;
             Node target = nodes.get(node.scrollTarget);
             if (target == null || target.scroller == null || !target.scroller.isAttachedToWindow()) return null;
-            if (target.scroller instanceof Scrolling.VScroll || target.scroller instanceof Scrolling.HScroll) {
-                return target.scroller;
-            }
-            return null;
+            return Scrolling.driver(target.scroller) != null ? target.scroller : null;
         }
 
         private MotionEvent translateToTarget(MotionEvent e, View target) {
@@ -10479,6 +10494,43 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             MotionEvent copy = MotionEvent.obtain(e);
             copy.offsetLocation(scrollLocSelf[0] - scrollLocTarget[0], scrollLocSelf[1] - scrollLocTarget[1]);
             return copy;
+        }
+
+        /** Measures the drag that may scroll the target from where e's first finger is. */
+        private void measureScrollTarget(MotionEvent e) {
+            scrollTargetPointer = e.getPointerId(0);
+            scrollTargetDownX = e.getX();
+            scrollTargetDownY = e.getY();
+        }
+
+        /** Whether the move e drags past the slop along the axis target scrolls. It starts over with another finger once the first lifts. */
+        private boolean dragsScrollTarget(MotionEvent e, View target) {
+            if (e.getPointerId(0) != scrollTargetPointer) measureScrollTarget(e);
+            float dx = Math.abs(e.getX() - scrollTargetDownX);
+            float dy = Math.abs(e.getY() - scrollTargetDownY);
+            int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+            return target instanceof Scrolling.VScroll ? dy > slop && dy > dx : dx > slop && dx > dy;
+        }
+
+        /**
+         * Starts target's touch with ACTION_DOWN at the drag's origin, then hands it the move e, unless something
+         * else on screen moves target, which then keeps it from the rest of this touch.
+         */
+        private boolean leadScrollTarget(MotionEvent e, View target) {
+            if (gestures.handoffScroll == target || !Scrolling.driver(target).take(e, this)) {
+                scrollTargetView = null;
+                return false;
+            }
+            scrollTargetForwarding = true;
+            MotionEvent down = downOf(e, 0, scrollTargetDownX, scrollTargetDownY);
+            MotionEvent localDown = translateToTarget(down, target);
+            down.recycle();
+            target.onTouchEvent(localDown);
+            localDown.recycle();
+            MotionEvent localMove = translateToTarget(e, target);
+            target.onTouchEvent(localMove);
+            localMove.recycle();
+            return true;
         }
 
         @Override
@@ -10500,29 +10552,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 if (action == MotionEvent.ACTION_DOWN) {
                     scrollTargetView = target;
                     scrollTargetForwarding = false;
-                    scrollTargetDownX = e.getX();
-                    scrollTargetDownY = e.getY();
-                    scrollTargetDownTime = e.getDownTime();
+                    measureScrollTarget(e);
                 } else if (action == MotionEvent.ACTION_MOVE && scrollTargetView == target && !scrollTargetForwarding) {
-                    float dx = Math.abs(e.getX() - scrollTargetDownX);
-                    float dy = Math.abs(e.getY() - scrollTargetDownY);
-                    int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
-                    boolean vertical = target instanceof Scrolling.VScroll;
-                    if ((vertical && dy > slop && dy > dx) || (!vertical && dx > slop && dx > dy)) {
-                        scrollTargetForwarding = true;
-                        // Prime the target scroll view with ACTION_DOWN at the drag origin before forwarding moves.
-                        MotionEvent down = MotionEvent.obtain(
-                                scrollTargetDownTime, e.getEventTime(), MotionEvent.ACTION_DOWN,
-                                scrollTargetDownX, scrollTargetDownY, e.getMetaState());
-                        MotionEvent localDown = translateToTarget(down, target);
-                        down.recycle();
-                        target.onTouchEvent(localDown);
-                        localDown.recycle();
-                        MotionEvent localMove = translateToTarget(e, target);
-                        target.onTouchEvent(localMove);
-                        localMove.recycle();
-                        return true;
-                    }
+                    if (dragsScrollTarget(e, target) && leadScrollTarget(e, target)) return true;
                 } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                     scrollTargetView = null;
                     scrollTargetForwarding = false;
@@ -10548,17 +10580,22 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         @Override
         public boolean onTouchEvent(MotionEvent e) {
             if (scrollTargetForwarding && scrollTargetView != null) {
-                MotionEvent local = translateToTarget(e, scrollTargetView);
-                scrollTargetView.onTouchEvent(local);
-                local.recycle();
+                Scrolling.Driver driver = Scrolling.driver(scrollTargetView);
+                boolean leads = driver.leads(this);
+                if (leads) {
+                    MotionEvent local = translateToTarget(e, scrollTargetView);
+                    scrollTargetView.onTouchEvent(local);
+                    local.recycle();
+                }
                 int action = e.getActionMasked();
                 if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    if (leads) driver.release();
                     scrollTargetForwarding = false;
                     scrollTargetView = null;
                 }
                 return true;
             }
-            if (!ownTouch() && !gestures.owns(node)) return false;
+            if (!ownTouch() && !gestures.owns(node) && e.getActionMasked() != MotionEvent.ACTION_CANCEL) return false;
             if (gestures.owns(node)) {
                 // The gesture took the press: end the view's own once.
                 if (gestures.takePress(node)) {
@@ -10577,29 +10614,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 if (action == MotionEvent.ACTION_DOWN) {
                     scrollTargetView = resolveScrollTarget();
                     scrollTargetForwarding = false;
-                    scrollTargetDownX = e.getX();
-                    scrollTargetDownY = e.getY();
-                    scrollTargetDownTime = e.getDownTime();
+                    measureScrollTarget(e);
                     return true;
                 } else if (action == MotionEvent.ACTION_MOVE && scrollTargetView != null) {
-                    float dx = Math.abs(e.getX() - scrollTargetDownX);
-                    float dy = Math.abs(e.getY() - scrollTargetDownY);
-                    int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
-                    boolean vertical = scrollTargetView instanceof Scrolling.VScroll;
-                    if ((vertical && dy > slop && dy > dx) || (!vertical && dx > slop && dx > dy)) {
-                        scrollTargetForwarding = true;
-                        MotionEvent down = MotionEvent.obtain(
-                                scrollTargetDownTime, e.getEventTime(), MotionEvent.ACTION_DOWN,
-                                scrollTargetDownX, scrollTargetDownY, e.getMetaState());
-                        MotionEvent localDown = translateToTarget(down, scrollTargetView);
-                        down.recycle();
-                        scrollTargetView.onTouchEvent(localDown);
-                        localDown.recycle();
-                        MotionEvent localMove = translateToTarget(e, scrollTargetView);
-                        scrollTargetView.onTouchEvent(localMove);
-                        localMove.recycle();
-                        return true;
-                    }
+                    if (dragsScrollTarget(e, scrollTargetView)) leadScrollTarget(e, scrollTargetView);
                     return true;
                 } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                     scrollTargetView = null;
@@ -10815,12 +10833,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             if (pointerIndex < 0 || action == MotionEvent.ACTION_CANCEL || lifted) {
                 if (handoffForwarding) {
                     handoffDispatchTarget = handoffScroll;
-                } else if (handoffConsuming && !handoffIntercepted) {
-                    if (action == MotionEvent.ACTION_UP) {
-                        handoffCancelSuper = true;
-                    } else if (lifted) {
-                        sendHandoffCancel(e);
-                    }
+                } else if (handoffConsuming && !handoffIntercepted && lifted) {
+                    // The scroll view still gets the touch from its parents, so it is cancelled through them: with only itself cancelled, the fingers left would reach it as a touch it no longer follows.
+                    handoffCancelSuper = true;
                 }
                 if (panState > 0) {
                     panX = (panRawX - downX) / density;
@@ -10868,7 +10883,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
             if (handoffForwarding) {
                 if (curY > handoffOriginY && handoffPrevScrollY <= 0) {
-                    sendHandoffCancel(e);
+                    cancelTouch(handoffScroll::onTouchEvent);
                     handoffForwarding = false;
                     handoffConsuming = true;
                     panX = dxPt;
@@ -11065,19 +11080,15 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             if (handoffForwardNeedsPrime) {
                 handoffForwardNeedsPrime = false;
                 float[] origin = fromView(NsgoView.this, target, x, handoffOriginY);
-                float[] cur = fromView(NsgoView.this, target, x, y);
-                if (origin == null || cur == null) {
+                MotionEvent move = translateMotionFor(e, target, x, y);
+                if (origin == null || move == null) {
                     handoffForwarding = false;
                     return false;
                 }
                 int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
-                long now = e.getEventTime();
-                MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN,
-                        origin[0], origin[1] + slop, e.getMetaState());
+                MotionEvent down = downOf(e, i, origin[0], origin[1] + slop);
                 target.onTouchEvent(down);
                 down.recycle();
-                MotionEvent move = MotionEvent.obtain(now, now, MotionEvent.ACTION_MOVE,
-                        cur[0], cur[1], e.getMetaState());
                 boolean handled = target.onTouchEvent(move);
                 move.recycle();
                 return handled;
@@ -11131,7 +11142,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     float handoffDy = (curY - handoffOriginY) / density;
                     if ((handoffActivated || handoffScrolled) && !handoffBlocked(dxPt, (curY - downY) / density, handoffDy, stepDy)) {
                         if (handoffForwarding) {
-                            sendHandoffCancel(e);
+                            cancelTouch(handoffScroll::onTouchEvent);
                             handoffForwarding = false;
                         }
                         handoffConsuming = true;
@@ -11149,29 +11160,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             }
         }
 
-        private void sendHandoffCancel(MotionEvent e) {
-            if (handoffScroll == null) return;
-            int i = e.findPointerIndex(panPointer);
-            float x = i >= 0 ? e.getX(i) : panRawX;
-            float y = i >= 0 ? e.getY(i) : panRawY;
-            MotionEvent cancel = translateMotionFor(e, handoffScroll, x, y);
-            if (cancel == null) return;
-            cancel.setAction(MotionEvent.ACTION_CANCEL);
-            handoffScroll.onTouchEvent(cancel);
-            cancel.recycle();
-        }
-
         private MotionEvent translateMotionFor(MotionEvent e, View target, float x, float y) {
             float[] local = fromView(NsgoView.this, target, x, y);
             if (local == null) return null;
             MotionEvent copy = MotionEvent.obtain(e);
-            if (e.getPointerCount() == 1 || e.getPointerId(0) == panPointer) {
-                copy.offsetLocation(local[0] - x, local[1] - y);
-            } else {
-                copy.recycle();
-                copy = MotionEvent.obtain(e.getDownTime(), e.getEventTime(), e.getActionMasked(),
-                        local[0], local[1], e.getMetaState());
-            }
+            copy.offsetLocation(local[0] - x, local[1] - y);
             return copy;
         }
 
@@ -11312,6 +11305,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     panEvent(Protocol.GESTURE_CANCELLED);
                 }
                 panState = -1;
+                // The list has the drag back, though the touch is the pan's.
+                if (handoffForwarding) cancelTouch(handoffScroll::onTouchEvent);
                 endHandoff();
             }
             if (pinch == n && (!pinching || active)) {
@@ -11717,6 +11712,26 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         MotionEvent moved = MotionEvent.obtain(e);
         moved.offsetLocation(dx, dy);
         return moved;
+    }
+
+    /** Has to hear a touch end, cancelled. */
+    private static void cancelTouch(java.util.function.Consumer<MotionEvent> to) {
+        long now = SystemClock.uptimeMillis();
+        MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0, 0, 0);
+        to.accept(cancel);
+        cancel.recycle();
+    }
+
+    /** The down of the finger at index in e, at x, y: it keeps the finger's id, which the scroll view that hears it looks for in the events after. */
+    private static MotionEvent downOf(MotionEvent e, int index, float x, float y) {
+        MotionEvent.PointerProperties[] finger = {new MotionEvent.PointerProperties()};
+        MotionEvent.PointerCoords[] at = {new MotionEvent.PointerCoords()};
+        e.getPointerProperties(index, finger[0]);
+        e.getPointerCoords(index, at[0]);
+        at[0].x = x;
+        at[0].y = y;
+        return MotionEvent.obtain(e.getDownTime(), e.getEventTime(), MotionEvent.ACTION_DOWN, 1, finger, at,
+                e.getMetaState(), 0, 1f, 1f, e.getDeviceId(), 0, e.getSource(), 0);
     }
 
     /** A point of the parent's content mapped through the child's native transform. */

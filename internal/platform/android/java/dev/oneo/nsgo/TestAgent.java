@@ -78,7 +78,7 @@ final class TestAgent {
     }
 
     /** The steps that reach the views under a point. */
-    private static final List<String> POINTER_STEPS = Arrays.asList("press", "drag", "swipe", "hold-scroll", "scroll", "wheel", "pinch", "motion");
+    private static final List<String> POINTER_STEPS = Arrays.asList("press", "drag", "swipe", "hold-scroll", "scroll", "wheel", "pinch", "motion", "fingers");
 
     private final NsgoView view;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -363,6 +363,10 @@ final class TestAgent {
             case "motion": {
                 motion(op);
                 break;
+            }
+            case "fingers": {
+                fingers(id, op.getJSONArray("frames"));
+                return;
             }
             case "scroll-ready": {
                 View scroll = scrollAt(view, window(op.getDouble("x"), op.getDouble("y")));
@@ -882,7 +886,26 @@ final class TestAgent {
     private void motion(JSONObject op) throws JSONException {
         int action = op.getInt("action");
         boolean mouse = op.optBoolean("mouse");
-        JSONArray at = op.getJSONArray("pointers");
+        long now = op.has("after") ? motionLast + op.getLong("after") : SystemClock.uptimeMillis();
+        motionLast = now;
+        if (action == MotionEvent.ACTION_DOWN) motionDown = now;
+        MotionEvent e = pointersEvent(motionDown, now, action | op.optInt("index") << MotionEvent.ACTION_POINTER_INDEX_SHIFT,
+                op.getJSONArray("pointers"), op.optInt("buttons"), mouse);
+        view.inputGate.enterScripted();
+        try {
+            if (action == MotionEvent.ACTION_HOVER_ENTER || action == MotionEvent.ACTION_HOVER_MOVE || action == MotionEvent.ACTION_HOVER_EXIT) {
+                activity().dispatchGenericMotionEvent(e);
+            } else {
+                activity().dispatchTouchEvent(e);
+            }
+        } finally {
+            view.inputGate.leaveScripted();
+            e.recycle();
+        }
+    }
+
+    /** An event of the pointers at, each at its ID, X and Y in points. */
+    private MotionEvent pointersEvent(long down, long time, int action, JSONArray at, int buttons, boolean mouse) throws JSONException {
         MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[at.length()];
         MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[at.length()];
         for (int i = 0; i < at.length(); i++) {
@@ -896,23 +919,62 @@ final class TestAgent {
             coords[i].y = p[1];
             coords[i].pressure = coords[i].size = 1;
         }
-        long now = op.has("after") ? motionLast + op.getLong("after") : SystemClock.uptimeMillis();
-        motionLast = now;
-        if (action == MotionEvent.ACTION_DOWN) motionDown = now;
-        MotionEvent e = MotionEvent.obtain(motionDown, now, action | op.optInt("index") << MotionEvent.ACTION_POINTER_INDEX_SHIFT,
-                at.length(), props, coords, 0, op.optInt("buttons"), 1, 1, 0, 0,
+        return MotionEvent.obtain(down, time, action, at.length(), props, coords, 0, buttons, 1, 1, 0, 0,
                 mouse ? InputDevice.SOURCE_MOUSE : InputDevice.SOURCE_TOUCHSCREEN, 0);
-        view.inputGate.enterScripted();
-        try {
-            if (action == MotionEvent.ACTION_HOVER_ENTER || action == MotionEvent.ACTION_HOVER_MOVE || action == MotionEvent.ACTION_HOVER_EXIT) {
-                activity().dispatchGenericMotionEvent(e);
+    }
+
+    /**
+     * Dispatches a touch of several fingers, a frame every 16 ms: each frame lists the fingers
+     * down with their ids, at most one of them landed or lifted since the last, and the fingers
+     * of the last frame lift in turn.
+     */
+    private void fingers(int id, JSONArray frames) throws JSONException {
+        long down = SystemClock.uptimeMillis();
+        long at = 0;
+        List<MotionEvent> events = new ArrayList<>();
+        JSONArray before = new JSONArray();
+        for (int i = 0; i < frames.length(); i++, at += 16) {
+            JSONArray frame = frames.getJSONArray(i);
+            int landed = missing(frame, before), lifted = missing(before, frame);
+            if (landed >= 0) {
+                events.add(pointersEvent(down, down + at, frame.length() == 1 ? MotionEvent.ACTION_DOWN
+                        : MotionEvent.ACTION_POINTER_DOWN | landed << MotionEvent.ACTION_POINTER_INDEX_SHIFT, frame, 0, false));
+            } else if (lifted >= 0) {
+                events.add(pointersEvent(down, down + at,
+                        MotionEvent.ACTION_POINTER_UP | lifted << MotionEvent.ACTION_POINTER_INDEX_SHIFT, before, 0, false));
             } else {
-                activity().dispatchTouchEvent(e);
+                events.add(pointersEvent(down, down + at, MotionEvent.ACTION_MOVE, frame, 0, false));
             }
-        } finally {
-            view.inputGate.leaveScripted();
-            e.recycle();
+            before = frame;
         }
+        for (; before.length() > 0; at += 16) {
+            events.add(pointersEvent(down, down + at, before.length() == 1 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_POINTER_UP, before, 0, false));
+            before.remove(0);
+        }
+        for (MotionEvent e : events) {
+            ui.postDelayed(() -> {
+                view.inputGate.enterScripted();
+                try {
+                    activity().dispatchTouchEvent(e);
+                } finally {
+                    view.inputGate.leaveScripted();
+                    e.recycle();
+                }
+            }, e.getEventTime() - down);
+        }
+        ui.postDelayed(() -> view.testReply(id, "", ""), at);
+    }
+
+    /** The index in fingers of one that others has not, or -1. */
+    private static int missing(JSONArray fingers, JSONArray others) throws JSONException {
+        for (int i = 0; i < fingers.length(); i++) {
+            boolean found = false;
+            for (int k = 0; k < others.length(); k++) {
+                found |= others.getJSONObject(k).getInt("ID") == fingers.getJSONObject(i).getInt("ID");
+            }
+            if (!found) return i;
+        }
+        return -1;
     }
 
     private static int metaOf(JSONObject mods) {

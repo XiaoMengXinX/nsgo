@@ -35,9 +35,10 @@ final class ScrollEdges extends FrameLayout {
     /** A touch going down where pointerEvents refuses it, the clip path cuts the view away, or a front sibling occludes it reaches neither it nor its children. */
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent e) {
-        if (pointerEvents == Protocol.POINTER_EVENTS_NONE) return false;
-        if (touchAllowed != null && !touchAllowed.test(e)) return false;
         int action = e.getActionMasked();
+        // A touch it has still ends once the view takes no more.
+        if (pointerEvents == Protocol.POINTER_EVENTS_NONE && action != android.view.MotionEvent.ACTION_CANCEL) return false;
+        if (touchAllowed != null && !touchAllowed.test(e)) return false;
         if (action == android.view.MotionEvent.ACTION_DOWN || action == android.view.MotionEvent.ACTION_POINTER_DOWN) {
             int idx = e.getActionIndex();
             if (Box.cutsOut(this, e.getX(idx), e.getY(idx))) return false;

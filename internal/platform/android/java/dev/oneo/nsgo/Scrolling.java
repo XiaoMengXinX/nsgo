@@ -22,6 +22,7 @@ import android.widget.ScrollView;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.util.function.BiConsumer;
+import java.util.function.Predicate;
 
 /**
  * Scroll views, as NSH's ScrollBox scrolls: Android's ScrollView and
@@ -67,6 +68,11 @@ final class Scrolling {
             if (canScroll(v, horizontal, direction)) return true;
         }
         return false;
+    }
+
+    /** The driver of a scroll view a ScrollTarget moves, null for other views. */
+    static Driver driver(View view) {
+        return view instanceof VScroll ? ((VScroll) view).d : view instanceof HScroll ? ((HScroll) view).d : null;
     }
 
     private static boolean canScroll(View view, boolean horizontal, int direction) {
@@ -376,6 +382,8 @@ final class Scrolling {
         final float density;
         final View content;
         final ViewGroup frame;
+        /** The platform scroll view's own onTouchEvent, which throws when a finger it did not hear land lifts. */
+        private final Predicate<MotionEvent> platform;
         Config config = new Config();
         private final int slop;
         private final OverScroller flinger;
@@ -384,6 +392,12 @@ final class Scrolling {
         private boolean touching, dragging, flung;
         /** Whether this scroll view itself (not a child inside) took ACTION_DOWN for press forwarding. */
         boolean ownDown;
+        // One touch moves the view at a time: the down time of the one that has it (NONE: none has), and the view that leads it, whose ScrollTarget this is, or null for fingers on the view itself.
+        private static final long NONE = -1;
+        private long touch = NONE;
+        private View leader;
+        /** Whether NoScroll or PointerEventsBoxNone kept an event of the touch from the view. */
+        private boolean skipping;
         // The glide or eased move running, with its momentum events.
         private Runnable motion;
         private boolean momentum;
@@ -398,8 +412,9 @@ final class Scrolling {
         private ProgressBar spinner;
         private final View.OnLayoutChangeListener layoutListener;
 
-        Driver(FrameLayout view, boolean horizontal, Host host, float density, View content, ViewGroup frame) {
+        Driver(FrameLayout view, boolean horizontal, Host host, float density, View content, ViewGroup frame, Predicate<MotionEvent> platform) {
             this.view = view;
+            this.platform = platform;
             this.horizontal = horizontal;
             this.host = host;
             this.density = density;
@@ -632,6 +647,68 @@ final class Scrolling {
         /** Whether a glide or an eased move is running, which a finger landing brakes. */
         boolean moving() {
             return motion != null || momentum;
+        }
+
+        /**
+         * Gives the view to the touch e is of, led by from, or by fingers on the view when null. Those take it from a
+         * view that leads, whose drag then moves nothing more; a view leads only while nothing else on screen has it.
+         */
+        boolean take(MotionEvent e, View from) {
+            if (from != null && touch == e.getDownTime()) return false;
+            // A touch whose end never reached the view, or that another view leads, is over.
+            if (touch != NONE) cancel(e);
+            touch = e.getDownTime();
+            leader = from;
+            return true;
+        }
+
+        boolean leads(View from) {
+            return leader == from;
+        }
+
+        void release() {
+            touch = NONE;
+            leader = null;
+        }
+
+        /** Whether the view leaves the touch alone: from when NoScroll or PointerEventsBoxNone is set, which ends a drag, until the next touch. */
+        boolean skips(MotionEvent e) {
+            boolean down = e.getActionMasked() == MotionEvent.ACTION_DOWN;
+            if (down) skipping = false;
+            if ((config.noScroll || host.boxNone()) && !skipping) {
+                skipping = true;
+                if (!down) cancel(e);
+            }
+            return skipping;
+        }
+
+        /** Follows an event of the view's touch, which the platform's scroll view hears unless the pull to refresh takes it. */
+        boolean follow(MotionEvent e) {
+            if (before(e)) {
+                // The pull keeps the lift, and a drag the platform's view took part in would go on into the next touch.
+                if (e.getActionMasked() != MotionEvent.ACTION_MOVE) send(e, MotionEvent.ACTION_CANCEL, platform);
+                return true;
+            }
+            boolean handled = platform.test(e);
+            after(e);
+            return handled;
+        }
+
+        /** Has the platform's scroll view hear the fingers of e, a touch it did not follow so far, as if they just landed. */
+        void land(MotionEvent e) {
+            send(e, MotionEvent.ACTION_DOWN, platform);
+        }
+
+        /** Ends the touch the view follows. */
+        private void cancel(MotionEvent e) {
+            send(e, MotionEvent.ACTION_CANCEL, this::follow);
+        }
+
+        private static void send(MotionEvent e, int action, Predicate<MotionEvent> to) {
+            MotionEvent as = MotionEvent.obtain(e);
+            as.setAction(action);
+            to.test(as);
+            as.recycle();
         }
 
         /** Whether the view takes the touch: a vertical refreshable view pulled down at its top. */
@@ -896,7 +973,7 @@ final class Scrolling {
 
         VScroll(Context context, Host host, float density, View content, ViewGroup frame) {
             super(context);
-            d = new Driver(this, false, host, density, content, frame);
+            d = new Driver(this, false, host, density, content, frame, this::superTouch);
         }
 
         private boolean superTouch(MotionEvent e) {
@@ -958,7 +1035,8 @@ final class Scrolling {
             // A consuming child can keep DOWN out of onTouchEvent, so stop our own glide and remember the drag's origin before dispatching it. A touch that brakes a glide or an eased move is the view's, as on platform lists: the child under the finger never sees it, so lifting presses nothing and moving drags the view. ScrollView's own onTouchEvent takes that DOWN, as before() has followed it already; with no touch target, ViewGroup hands the view the rest of the touch. A view that does not scroll leaves the touch alone, as its onTouchEvent does.
             if (action == MotionEvent.ACTION_DOWN) {
                 d.ownDown = false;
-                if (!d.config.noScroll) {
+                d.take(e, null);
+                if (!d.skips(e)) {
                     gliding = d.moving();
                     d.before(e);
                     if (gliding) return superTouch(e);
@@ -974,7 +1052,10 @@ final class Scrolling {
                 if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) d.ownDown = false;
             }
             // A child may consume UP, bypassing onTouchEvent. after() clears touching, so the view-owned path can safely have called it already.
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) d.after(e);
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                d.after(e);
+                d.release();
+            }
             return handled;
         }
 
@@ -985,24 +1066,25 @@ final class Scrolling {
 
         @Override
         public boolean onInterceptTouchEvent(MotionEvent e) {
-            if (d.config.noScroll || d.host.boxNone()) return false;
+            if (d.skips(e)) return false;
             boolean pull = d.intercept(e);
             boolean prev = claimingDisallow;
             claimingDisallow = true;
             try {
-                return super.onInterceptTouchEvent(e) || pull;
+                if (super.onInterceptTouchEvent(e)) return true;
             } finally {
                 claimingDisallow = prev;
             }
+            // ScrollView notes no finger of a touch on content too short to scroll, and throws when one lifts from a touch handed to it later: the pull starts one for it.
+            if (pull) d.land(e);
+            return pull;
         }
 
         @Override
         public boolean onTouchEvent(MotionEvent e) {
-            if (d.config.noScroll || d.host.boxNone()) return false;
-            if (d.before(e)) return true;
-            boolean r = superTouch(e);
+            if (d.skips(e)) return false;
+            boolean r = d.follow(e);
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN && r) d.ownDown = true;
-            d.after(e);
             return r;
         }
 
@@ -1055,7 +1137,7 @@ final class Scrolling {
 
         HScroll(Context context, Host host, float density, View content, ViewGroup frame) {
             super(context);
-            d = new Driver(this, true, host, density, content, frame);
+            d = new Driver(this, true, host, density, content, frame, e -> super.onTouchEvent(e));
         }
 
         @Override
@@ -1095,7 +1177,8 @@ final class Scrolling {
             boolean gliding = false;
             if (action == MotionEvent.ACTION_DOWN) {
                 d.ownDown = false;
-                if (!d.config.noScroll) {
+                d.take(e, null);
+                if (!d.skips(e)) {
                     gliding = d.moving();
                     d.before(e);
                     if (gliding) return super.onTouchEvent(e);
@@ -1111,7 +1194,10 @@ final class Scrolling {
                 if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) d.ownDown = false;
             }
             // A child may consume UP, bypassing onTouchEvent. after() clears touching, so the view-owned path can safely have called it already.
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) d.after(e);
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                d.after(e);
+                d.release();
+            }
             return handled;
         }
 
@@ -1122,18 +1208,16 @@ final class Scrolling {
 
         @Override
         public boolean onInterceptTouchEvent(MotionEvent e) {
-            if (d.config.noScroll || d.host.boxNone()) return false;
+            if (d.skips(e)) return false;
             d.intercept(e);
             return super.onInterceptTouchEvent(e);
         }
 
         @Override
         public boolean onTouchEvent(MotionEvent e) {
-            if (d.config.noScroll || d.host.boxNone()) return false;
-            d.before(e);
-            boolean r = super.onTouchEvent(e);
+            if (d.skips(e)) return false;
+            boolean r = d.follow(e);
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN && r) d.ownDown = true;
-            d.after(e);
             return r;
         }
 

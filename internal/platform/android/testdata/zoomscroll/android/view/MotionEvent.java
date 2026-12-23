@@ -8,7 +8,8 @@ public final class MotionEvent {
     public static final int ACTION_POINTER_DOWN = 5;
     public static final int ACTION_POINTER_UP = 6;
 
-    private final int action, actionIndex;
+    private int action;
+    private final int actionIndex;
     private final float[] xs, ys;
     private final long eventTime;
 
@@ -24,6 +25,16 @@ public final class MotionEvent {
         this.ys = ys;
         this.eventTime = eventTime;
     }
+
+    public static MotionEvent obtain(MotionEvent e) {
+        return new MotionEvent(e.action, e.actionIndex, e.xs, e.ys, e.eventTime);
+    }
+
+    public void setAction(int action) {
+        this.action = action;
+    }
+
+    public void recycle() {}
 
     public int getActionMasked() {
         return action;
@@ -59,6 +70,10 @@ public final class MotionEvent {
 
     public int getPointerCount() {
         return xs.length;
+    }
+
+    public long getDownTime() {
+        return 0;
     }
 
     public long getEventTime() {
