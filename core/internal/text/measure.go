@@ -21,6 +21,9 @@ const MeasureCacheSize = 1024
 // most MeasureCacheSize entries: a full one becomes the old one, and an
 // old entry used again moves back.
 type MeasureCache struct {
+	// Batcher, when the engine is one, measures the words of a text together.
+	Batcher driver.TextBatcher
+
 	seed     maphash.Seed
 	now, old map[measureKey]driver.Size
 }
@@ -99,6 +102,47 @@ func (c *MeasureCache) put(k measureKey, s driver.Size) {
 		clear(c.now)
 	}
 	c.now[k] = s
+}
+
+// Words returns how wide each of words measures unwrapped, asking the Batcher
+// for those not in the cache in one batch.
+func (c *MeasureCache) Words(engine driver.TextEngine, words []driver.AttributedText) []driver.Points {
+	widths := make([]driver.Points, len(words))
+	var reqs []driver.TextMeasureRequest
+	var asked []int // the word of each request
+	hashes := make([]uint64, len(words))
+	first := map[uint64]int{}
+	for i := range words {
+		h := c.Hash(&words[i])
+		hashes[i] = h
+		if _, ok := first[h]; ok {
+			continue
+		}
+		first[h] = i
+		if c.Has(h, driver.Auto) {
+			widths[i] = c.Size(h, nil, driver.Auto).Width
+			continue
+		}
+		reqs = append(reqs, driver.TextMeasureRequest{Prepared: engine.Prepare(&words[i]), MaxWidth: driver.Auto})
+		asked = append(asked, i)
+	}
+	if len(reqs) > 0 {
+		sizes, completed := c.Batcher.MeasureBatch(reqs)
+		for k, r := range reqs {
+			i := asked[k]
+			if k < completed {
+				c.Put(hashes[i], driver.Auto, sizes[k])
+				widths[i] = sizes[k].Width
+			} else {
+				widths[i] = c.Size(hashes[i], r.Prepared, driver.Auto).Width
+			}
+			r.Prepared.Release()
+		}
+	}
+	for i, h := range hashes {
+		widths[i] = widths[first[h]]
+	}
+	return widths
 }
 
 // Word returns how wide at measures unwrapped, preparing it only

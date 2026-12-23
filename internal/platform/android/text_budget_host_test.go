@@ -412,11 +412,12 @@ func TestAndroidTextCommitBudgetSlowAndDroppedRepliesFullRecovery(t *testing.T) 
 				}
 			}
 
-			// Sync with the engine so defer EndCommit() has finalized recovery stats.
-			eng.Sync()
-			stRecovered := s.textRPC.stats()
-			if stRecovered.RecoveriesScheduled < 1 || stRecovered.RecoveriesCompleted < 1 {
-				t.Fatalf("expected completed recovery in stats, got %+v", stRecovered)
+			// The recovery ends once the engine has committed it.
+			for s.textRPC.stats().RecoveriesCompleted < 1 {
+				if time.Now().After(deadline) {
+					t.Fatalf("expected completed recovery in stats, got %+v", s.textRPC.stats())
+				}
+				time.Sleep(time.Millisecond)
 			}
 
 			// Phase 3: Input-to-display latency + cache reuse + TEXT_BATCH round-trip reduction.
@@ -476,6 +477,89 @@ func TestAndroidTextCommitBudgetSlowAndDroppedRepliesFullRecovery(t *testing.T) 
 			cacheAfter := s.textCache.stats()
 			if cacheAfter.PrepareHits <= cacheBefore.PrepareHits {
 				t.Fatalf("expected textCache prepare hit on returning text: before=%+v after=%+v", cacheBefore, cacheAfter)
+			}
+		})
+	}
+}
+
+// An app with several times the text one commit has time for shows all of it, and a late text later on blanks no other.
+func TestAndroidTextRecoveryFinishesBeyondTheBudget(t *testing.T) {
+	for _, batched := range []bool{true, false} {
+		t.Run(fmt.Sprintf("batched=%v", batched), func(t *testing.T) {
+			rt := newFakeJavaTextRuntime()
+			rt.setMode(time.Millisecond, false, 0)
+			s := newTestAndroidSurface(rt, batched)
+			s.textRPC.setBudgets(50*time.Millisecond, 50*time.Millisecond, time.Millisecond, 5*time.Millisecond)
+			defer s.textRPC.close()
+
+			const count = 600
+			var mu sync.Mutex
+			native := map[string]bool{}
+			blanked := map[string]bool{}
+			var scope *core.Scope
+			var changing *core.Signal[string]
+			eng := engine.Start(s, func(cx *core.Scope) core.Node {
+				scope, changing = cx, core.NewSignal(cx, "changing")
+				children := []core.Node{core.Text{ContentFunc: changing.Get}}
+				for i := range count {
+					children = append(children, core.Text{Content: fmt.Sprintf("text %d", i)})
+				}
+				return core.View{Style: core.Style{Width: core.Pt(400), AlignItems: core.AlignStart}, Children: children}
+			}, engine.Options{
+				Size:        driver.Size{Width: 400, Height: 600},
+				Environment: driver.Environment{OS: driver.OSAndroid, PixelRatio: 2},
+				Observe: func(_ uint32, b *driver.MountBatch) {
+					mu.Lock()
+					defer mu.Unlock()
+					for _, it := range b.Items {
+						if it.Kind == driver.ItemText {
+							l, _ := it.Text.Layout.(*textLayout)
+							native[it.Text.Text] = l != nil && l.native
+							blanked[it.Text.Text] = blanked[it.Text.Text] || !native[it.Text.Text]
+						}
+					}
+				},
+			})
+			defer eng.Close()
+			s.envMu.Lock()
+			s.engine = eng
+			s.envMu.Unlock()
+			shown := func(want ...string) bool {
+				mu.Lock()
+				defer mu.Unlock()
+				for _, text := range want {
+					if !native[text] {
+						return false
+					}
+				}
+				return true
+			}
+			wait := func(what string, texts ...string) {
+				t.Helper()
+				for deadline := time.Now().Add(20 * time.Second); !shown(texts...); time.Sleep(5 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatalf("%s never showed", what)
+					}
+				}
+			}
+			all := make([]string, count)
+			for i := range all {
+				all[i] = fmt.Sprintf("text %d", i)
+			}
+			wait("the page", append(all, "changing")...)
+
+			mu.Lock()
+			clear(blanked)
+			mu.Unlock()
+			rt.setMode(0, false, 1)
+			scope.Post(func() { changing.Set("changed") })
+			wait("the late text", "changed")
+			mu.Lock()
+			defer mu.Unlock()
+			for _, text := range all {
+				if blanked[text] {
+					t.Fatalf("%q went blank for another text", text)
+				}
 			}
 		})
 	}

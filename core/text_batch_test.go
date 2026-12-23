@@ -246,3 +246,28 @@ func TestTextBatcherFastTextsAndHiddenViews(t *testing.T) {
 		t.Fatalf("fast text singleLayouts = %d, want 0", eng.singleLayouts)
 	}
 }
+
+// A text's narrowest width takes every word, which for Chinese is every character.
+func TestMinContentMeasuresWordsTogether(t *testing.T) {
+	const text = "天地玄黄宇宙洪荒日月盈昃辰宿列张寒来暑往秋收冬藏"
+	width := func(eng driver.TextEngine) Points {
+		root := NewRoot(RootOptions{})
+		defer root.Dispose()
+		tree := NewTree(root, eng)
+		var ref Ref
+		tree.Mount(func(cx *Scope) Node {
+			return View{Style: Style{Width: Pt(40), AlignItems: AlignStart}, Children: []Node{Text{Ref: &ref, Content: text}}}
+		})
+		tree.Resize(Size{Width: 400, Height: 400}, Geometry{})
+		tree.Commit()
+		b, _ := ref.Bounds()
+		return b.Size.Width
+	}
+	eng := &batchTrackingEngine{base: ApproxTextEngine{}}
+	if got, want := width(eng), width(ApproxTextEngine{}); got != want {
+		t.Fatalf("width = %v, want %v", got, want)
+	}
+	if eng.batchedMeasure < 24 || eng.singleMeasures > 6 {
+		t.Fatalf("%d words measured together and %d texts alone", eng.batchedMeasure, eng.singleMeasures)
+	}
+}

@@ -28,7 +28,9 @@ const (
 	textTimeout = 200 * time.Millisecond
 	// textCommitBudget caps total wall-clock time spent waiting on text RPCs
 	// across one commit so stalled or dropped replies cannot compound into
-	// multi-second engine freezes.
+	// multi-second engine freezes. During a recovery, which lays out every text
+	// of the app again, it is charged only for requests Java did not answer in
+	// time: an app with more text than fits would otherwise never finish.
 	textCommitBudget = 300 * time.Millisecond
 
 	// Recovery backoff bounds after transient text timeouts or budget exhaustion.
@@ -212,6 +214,7 @@ type textRPC struct {
 	outsideFailUsed    time.Duration
 	needsRecovery      bool
 	recoveryRunning    bool
+	recoveryLate       bool // a request was late since the recovery began
 	recoveryScheduled  bool
 	recoveryAttempts   int
 	recoveryTimer      *time.Timer
@@ -306,21 +309,12 @@ func (rpc *textRPC) beginCommit() {
 func (rpc *textRPC) endCommit() {
 	rpc.budgetMu.Lock()
 	hadFallback := rpc.commitHadFallback
-	wasRunning := rpc.recoveryRunning
 	rpc.inCommit = false
 	rpc.commitUsed = 0
 	rpc.commitExhausted = false
 	rpc.commitHadFallback = false
 	if hadFallback && !rpc.isClosed() {
-		rpc.needsRecovery = true
-		rpc.recoveryRunning = false
-		rpc.scheduleRecoveryLocked()
-	} else if wasRunning {
-		rpc.recoveryRunning = false
-		rpc.needsRecovery = false
-		rpc.recoveryAttempts = 0
-		rpc.stopRecoveryTimerLocked()
-		rpc.statsRecCompleted.Add(1)
+		rpc.needRecoveryLocked()
 	}
 	rpc.budgetMu.Unlock()
 }
@@ -401,29 +395,58 @@ func (rpc *textRPC) fireRecovery(gen uint64) {
 	}
 	rpc.recoveryScheduled = false
 	rpc.recoveryTimer = nil
-	rpc.recoveryRunning = true
+	rpc.recoveryRunning, rpc.recoveryLate = true, false
 	cb := rpc.onRecover
 	rpc.budgetMu.Unlock()
-	if cb != nil {
-		rpc.statsRecScheduled.Add(1)
-		cb()
+	rpc.recover(cb)
+}
+
+// needRecoveryLocked has every text laid out again after a late request, once
+// a running recovery ends.
+func (rpc *textRPC) needRecoveryLocked() {
+	rpc.needsRecovery = true
+	if rpc.recoveryRunning {
+		rpc.recoveryLate = true
+		return
 	}
+	rpc.scheduleRecoveryLocked()
+}
+
+// recover runs fn, which returns once every surface has laid out its texts, and
+// ends the recovery.
+func (rpc *textRPC) recover(fn func()) {
+	rpc.statsRecScheduled.Add(1)
+	fn()
+	rpc.budgetMu.Lock()
+	defer rpc.budgetMu.Unlock()
+	rpc.recoveryRunning = false
+	if rpc.isClosed() {
+		return
+	}
+	if rpc.recoveryLate {
+		rpc.scheduleRecoveryLocked()
+		return
+	}
+	rpc.needsRecovery = false
+	rpc.recoveryAttempts = 0
+	rpc.statsRecCompleted.Add(1)
 }
 
 // onHealthyReply accelerates a pending backoff timer when Java proves alive
 // again by delivering a non-error reply on the pipe.
 func (rpc *textRPC) onHealthyReply() {
 	rpc.budgetMu.Lock()
-	if rpc.isClosed() || !rpc.needsRecovery || !rpc.recoveryScheduled || rpc.inCommit || rpc.recoveryRunning || rpc.onRecover == nil {
+	// The late reply of a text that is late every time would leave no backoff.
+	if rpc.recoveryAttempts > 1 ||
+		rpc.isClosed() || !rpc.needsRecovery || !rpc.recoveryScheduled || rpc.inCommit || rpc.recoveryRunning || rpc.onRecover == nil {
 		rpc.budgetMu.Unlock()
 		return
 	}
 	rpc.stopRecoveryTimerLocked()
-	rpc.recoveryRunning = true
+	rpc.recoveryRunning, rpc.recoveryLate = true, false
 	cb := rpc.onRecover
 	rpc.budgetMu.Unlock()
-	rpc.statsRecScheduled.Add(1)
-	go cb()
+	go rpc.recover(cb)
 }
 
 func (rpc *textRPC) reserveTimeout(requested time.Duration) (effective time.Duration, fromBudgetCap bool, err error) {
@@ -454,8 +477,7 @@ func (rpc *textRPC) reserveTimeout(requested time.Duration) (effective time.Dura
 			rpc.outsideWindowStart = time.Time{}
 			rpc.outsideFailUsed = 0
 		} else if rpc.outsideFailUsed >= rpc.commitBudget {
-			rpc.needsRecovery = true
-			rpc.scheduleRecoveryLocked()
+			rpc.needRecoveryLocked()
 			return 0, true, errTextBudgetExceeded
 		} else if rem := rpc.commitBudget - rpc.outsideFailUsed; rem < capTimeout {
 			return rem, true, nil
@@ -467,7 +489,7 @@ func (rpc *textRPC) reserveTimeout(requested time.Duration) (effective time.Dura
 func (rpc *textRPC) finishCall(elapsed time.Duration, err error) {
 	rpc.statsWaitNanos.Add(int64(elapsed))
 	rpc.budgetMu.Lock()
-	if rpc.inCommit {
+	if rpc.inCommit && (err != nil || !rpc.recoveryRunning) {
 		rpc.commitUsed += elapsed
 		if rpc.commitUsed >= rpc.commitBudget {
 			rpc.commitExhausted = true
@@ -491,8 +513,7 @@ func (rpc *textRPC) finishCall(elapsed time.Duration, err error) {
 				rpc.outsideWindowStart = time.Now()
 			}
 			rpc.outsideFailUsed += elapsed
-			rpc.needsRecovery = true
-			rpc.scheduleRecoveryLocked()
+			rpc.needRecoveryLocked()
 		}
 	}
 	rpc.budgetMu.Unlock()

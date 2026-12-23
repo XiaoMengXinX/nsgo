@@ -1198,12 +1198,14 @@ func (s *surface) EndCommit() {
 	}
 }
 
+// recoverText lays out every text again and returns once all surfaces have.
 func (s *surface) recoverText() {
 	s.envMu.Lock()
 	eng := s.engine
 	s.envMu.Unlock()
 	if eng != nil {
 		eng.FontsChanged()
+		eng.Sync()
 	}
 }
 

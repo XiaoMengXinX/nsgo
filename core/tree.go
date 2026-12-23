@@ -1005,6 +1005,19 @@ func (tn *textNode) minContent() Points {
 	// paragraph adds.
 	indent := tn.text.Style.Indent
 	base.Style.Indent = 0
+	widen := func(w Points, first bool) {
+		if first {
+			w += indent
+		}
+		if w > 0 {
+			tn.minWidth = max(tn.minWidth, ceil(w, tn.ratio))
+		}
+	}
+	// The words a TextBatcher measures together, and which of them are the
+	// first of their paragraphs.
+	batch := tn.measures != nil && tn.measures.Batcher != nil
+	var words []driver.AttributedText
+	var firsts []bool
 	var seenPlain map[string]struct{}
 	var seenStyled map[uint64]struct{}
 	var seed maphash.Seed
@@ -1069,19 +1082,20 @@ func (tn *textNode) minContent() Points {
 			}
 			seenStyled[h] = struct{}{}
 		}
-		var w Points
-		if tn.measures != nil {
-			w = tn.measures.Word(tn.engine, &at)
-		} else {
+		switch {
+		case batch:
+			words, firsts = append(words, at), append(firsts, first)
+		case tn.measures != nil:
+			widen(tn.measures.Word(tn.engine, &at), first)
+		default:
 			p := tn.engine.Prepare(&at)
-			w = p.Measure(Auto).Width
+			widen(p.Measure(Auto).Width, first)
 			p.Release()
 		}
-		if first {
-			w += indent
-		}
-		if w > 0 {
-			tn.minWidth = max(tn.minWidth, ceil(w, tn.ratio))
+	}
+	if batch {
+		for i, w := range tn.measures.Words(tn.engine, words) {
+			widen(w, firsts[i])
 		}
 	}
 	return tn.minWidth
@@ -1360,6 +1374,7 @@ func NewTree(root *Scope, text driver.TextEngine) *Tree {
 // resetMeasureCache replaces the tree's text measurement cache with a fresh one.
 func (t *Tree) resetMeasureCache() {
 	t.measures = coretext.NewMeasureCache()
+	t.measures.Batcher = t.textBatcher
 }
 
 // newTree returns an empty tree under root, numbered id, which becomes the graph's first unless one is.
@@ -1367,6 +1382,7 @@ func newTree(root *Scope, text driver.TextEngine, id uint32) *Tree {
 	t := &Tree{root: root, rt: root.rt, id: id, text: text, nodes: []*node{nil}, measures: coretext.NewMeasureCache(), ratio: 1}
 	if tb, ok := unwrapPlatform(text).(driver.TextBatcher); ok {
 		t.textBatcher = tb
+		t.measures.Batcher = tb
 	}
 	t.anim.t = t
 	if root.rt.onPaletteScope == nil {

@@ -376,3 +376,72 @@ func TestTextRPCBatchRoundTripAndPartialErrors(t *testing.T) {
 		t.Fatalf("batch stats = %+v, want 4 requests / 12 ops", st)
 	}
 }
+
+// A recovery lays out every surface's texts in commits of their own, and another commit can come before them. None is cut short while Java answers.
+func TestTextRPCRecoveryCommitsOutlastTheBudget(t *testing.T) {
+	var drop atomic.Bool
+	drop.Store(true)
+	var rpc *textRPC
+	rpc = newTextRPC(func(payload []byte, _ time.Time) error {
+		if !drop.Load() {
+			r := reader{payload}
+			id, kind := r.u64(), r.byte()
+			time.AfterFunc(2*time.Millisecond, func() { rpc.complete(id, kind, textReply{inlineLen: 8}) })
+		}
+		return nil
+	})
+	defer rpc.close()
+	rpc.setBudgets(20*time.Millisecond, 20*time.Millisecond, time.Millisecond, time.Millisecond)
+	recovered := make(chan error, 1)
+	rpc.setRecovery(func() {
+		drop.Store(false)
+		var err error
+		for range 3 {
+			rpc.beginCommit()
+			for range 20 {
+				_, reply := rpc.call(textMeasure, time.Second, func(*writer) {})
+				err = errors.Join(err, reply.err)
+			}
+			rpc.endCommit()
+		}
+		recovered <- err
+	})
+	rpc.beginCommit()
+	rpc.call(textMeasure, 0, func(*writer) {})
+	rpc.endCommit()
+	select {
+	case err := <-recovered:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no recovery")
+	}
+}
+
+func TestTextRPCRecoversAgainAfterALateReplyDuringRecovery(t *testing.T) {
+	rpc := newTextRPC(func([]byte, time.Time) error { return nil })
+	defer rpc.close()
+	rpc.setBudgets(5*time.Millisecond, 100*time.Millisecond, time.Millisecond, 2*time.Millisecond)
+	recoveries := make(chan struct{}, 8)
+	var count atomic.Int32
+	rpc.setRecovery(func() {
+		if count.Add(1) == 1 {
+			// As a canvas measures its text: outside a commit, which then finds nothing late of its own.
+			rpc.call(textMeasure, 0, func(*writer) {})
+			rpc.beginCommit()
+			rpc.endCommit()
+		}
+		recoveries <- struct{}{}
+	})
+	rpc.beginCommit()
+	rpc.call(textMeasure, 0, func(*writer) {})
+	rpc.endCommit()
+	for i := range 2 {
+		select {
+		case <-recoveries:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("recovery %d never ran", i+1)
+		}
+	}
+}
