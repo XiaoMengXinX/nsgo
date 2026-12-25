@@ -1251,6 +1251,9 @@ func (s *surface) keyScroll(event objc.ID) bool {
 			// A text input, hosted web view, or another surface owns the keys.
 			return false
 		}
+		if v.pressable() && activates(event) {
+			return false // Space presses the focused view
+		}
 		from = v
 	}
 	sign := driver.Points(m.Sign())
@@ -1304,6 +1307,7 @@ func (s *surface) keyScroll(event objc.ID) bool {
 		Viewport:     vp,
 		Lo:           lo,
 		Hi:           hi,
+		Behavior:     v.sc.config.Behavior,
 		Interrupt:    func() { v.interrupt() },
 		MoveTo: func(to driver.Points) bool {
 			if zooms {
@@ -1364,8 +1368,11 @@ func (s *surface) keyScrollTargetFrom(from *view, horizontal bool, dx, dy driver
 			return v
 		}
 	}
-	if len(chain) > 0 {
-		return chain[0]
+	for _, v := range chain {
+		// A key across its axis does not turn a page or snap.
+		if !v.sc.config.Behavior.Snaps() {
+			return v
+		}
 	}
 	return nil
 }

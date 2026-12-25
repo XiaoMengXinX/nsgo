@@ -418,6 +418,7 @@ func (w *window) keyScroll(vk, lParam uintptr) bool {
 		Viewport:     vp,
 		Lo:           lo,
 		Hi:           hi,
+		Behavior:     c.Behavior,
 		Interrupt:    func() { w.interruptScroll(v) },
 		MoveTo: func(to driver.Points) bool {
 			at := v.offset
@@ -508,7 +509,8 @@ func pickKeyScrollView(chain []*view, horizontal bool, sign driver.Points, inner
 		if c.Horizontal == horizontal || c.Zooms() {
 			return v
 		}
-		if fallback == nil {
+		// A key across its axis does not turn a page or snap.
+		if fallback == nil && !c.Behavior.Snaps() {
 			fallback = v
 		}
 	}

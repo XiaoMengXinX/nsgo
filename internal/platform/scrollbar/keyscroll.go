@@ -52,6 +52,7 @@ type DesktopKeyScrollHost struct {
 	Base         driver.Points
 	Viewport     driver.Points
 	Lo, Hi       driver.Points
+	Behavior     driver.ScrollBehavior
 	Interrupt    func()
 	MoveTo       func(driver.Points) bool
 	AnimateTo    func(driver.Points, time.Duration)
@@ -63,7 +64,9 @@ type DesktopKeyScrollHost struct {
 // DesktopKeyScroll executes keyboard scroll move m on a native desktop surface.
 // Vertical Home and End on a non-zooming scroll view are delegated to core
 // before moving so destination rows and the scroll command mount together in
-// one batch. Other moves jump or animate locally and notify core after.
+// one batch. Other moves jump or animate locally and notify core after. Arrow
+// and page keys take a view that snaps or pages on to the next snap point their
+// way, as a wheel that came to rest does.
 func DesktopKeyScroll(h DesktopKeyScrollHost, m driver.KeyMove, flip bool) {
 	if (m.Kind == driver.KeyMoveStart || m.Kind == driver.KeyMoveEnd) && !h.Horizontal && !h.Zooms {
 		h.Interrupt()
@@ -76,6 +79,11 @@ func DesktopKeyScroll(h DesktopKeyScrollHost, m driver.KeyMove, flip bool) {
 		moved.Delta = -moved.Delta
 	}
 	to := KeyTarget(moved, h.Base, h.Viewport, h.Lo, h.Hi)
+	if !h.Zooms && (moved.Kind == driver.KeyMovePoints || moved.Kind == driver.KeyMovePages) {
+		if at, ok := h.Behavior.SnapTarget(h.Base, to, moved.Sign()*WheelSnap, h.Viewport, h.Hi+h.Viewport); ok {
+			to = min(max(at, h.Lo), h.Hi)
+		}
+	}
 	h.Interrupt()
 	if to != h.Base {
 		if KeyJumpFar(moved, h.Base, to, h.Viewport) || h.ReduceMotion {

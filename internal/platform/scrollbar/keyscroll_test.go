@@ -82,6 +82,55 @@ func TestDesktopKeyScrollDelegatesVerticalDocumentEdgesBeforeMoving(t *testing.T
 	}
 }
 
+func TestDesktopKeyScrollStopsAtSnapPoints(t *testing.T) {
+	line := driver.KeyMove{Kind: driver.KeyMovePoints, Delta: float32(driver.KeyScrollLine)}
+	back := driver.KeyMove{Kind: driver.KeyMovePoints, Delta: -float32(driver.KeyScrollLine)}
+	page := driver.KeyMove{Kind: driver.KeyMovePages, Delta: 1}
+	pageBack := driver.KeyMove{Kind: driver.KeyMovePages, Delta: -1}
+	end := driver.KeyMove{Kind: driver.KeyMoveEnd}
+	pages := driver.ScrollBehavior{Paging: true}
+	items := driver.ScrollBehavior{SnapToInterval: 100}
+	for _, tc := range []struct {
+		name     string
+		behavior driver.ScrollBehavior
+		zooms    bool
+		base     driver.Points
+		move     driver.KeyMove
+		want     driver.Points
+	}{
+		{"line without snapping", driver.ScrollBehavior{}, false, 0, line, 40},
+		{"line turns a page", pages, false, 0, line, 300},
+		{"line back turns a page", pages, false, 600, back, 300},
+		{"line from between pages", pages, false, 310, line, 600},
+		{"page key turns one page", pages, false, 300, page, 600},
+		{"page key back turns one page", pages, false, 300, pageBack, 0},
+		{"last page is short", pages, false, 600, page, 700},
+		{"end", pages, false, 0, end, 700},
+		{"line goes to the next item", items, false, 100, line, 200},
+		{"page key goes items on", items, false, 100, page, 400},
+		{"page key back goes items back", items, false, 400, pageBack, 100},
+		{"zoomed content does not snap", pages, true, 0, line, 40},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			at := tc.base
+			DesktopKeyScroll(DesktopKeyScrollHost{
+				Horizontal:  true,
+				Zooms:       tc.zooms,
+				Base:        tc.base,
+				Viewport:    300,
+				Hi:          700,
+				Behavior:    tc.behavior,
+				Interrupt:   func() {},
+				AnimateTo:   func(to driver.Points, _ time.Duration) { at = to },
+				KeyScrolled: func(driver.KeyMove, bool) {},
+			}, tc.move, false)
+			if at != tc.want {
+				t.Fatalf("from %v to %v, want %v", tc.base, at, tc.want)
+			}
+		})
+	}
+}
+
 func TestPlatformKeyMoveMappings(t *testing.T) {
 	// Windows: Home, Ctrl+End, Shift+Space, Left; Alt+Left rejected.
 	if h, m, ok := WindowsKeyMove(0x24, false, false, false, false); !ok || h || m.Kind != driver.KeyMoveStart {
