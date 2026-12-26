@@ -1169,15 +1169,19 @@ final class Services {
                                             Math.max(1, Math.round((float) ih * max / longer)));
                                 }
                             });
-                    boolean asPNG = png && scale;
-                    float quality = p.quality > 0 ? Math.min(p.quality, 1f) : 0.9f;
-                    try (OutputStream o = new FileOutputStream(file)) {
-                        if (!bitmap.compress(asPNG ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG,
-                                Math.round(quality * 100), o)) throw new IOException("cannot write " + file);
+                    try {
+                        boolean asPNG = png && scale;
+                        float quality = p.quality > 0 ? Math.min(p.quality, 1f) : 0.9f;
+                        try (OutputStream o = new FileOutputStream(file)) {
+                            if (!bitmap.compress(asPNG ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG,
+                                    Math.round(quality * 100), o)) throw new IOException("cannot write " + file);
+                        }
+                        mime = asPNG ? "image/png" : "image/jpeg";
+                        w = bitmap.getWidth();
+                        h = bitmap.getHeight();
+                    } finally {
+                        bitmap.recycle();
                     }
-                    mime = asPNG ? "image/png" : "image/jpeg";
-                    w = bitmap.getWidth();
-                    h = bitmap.getHeight();
                 }
                 String content = "file:" + file.getPath();
                 if (inline) {
