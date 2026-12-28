@@ -396,7 +396,8 @@ final class Scrolling {
         private final OverScroller flinger;
         // The touch: where it went down, and whether it dragged.
         private float downX, downY, lastY;
-        private boolean touching, dragging, flung;
+        private int pointer;
+        private boolean touching, dragging, flung, fromChild;
         /** Whether the touch stopped a glide, a snap or an eased move, and did not drag since. */
         private boolean braked;
         /** Whether this scroll view itself (not a child inside) took ACTION_DOWN for press forwarding. */
@@ -723,7 +724,8 @@ final class Scrolling {
                 if (e.getActionMasked() != MotionEvent.ACTION_MOVE) send(e, MotionEvent.ACTION_CANCEL, platform);
                 return true;
             }
-            boolean handled = platform.test(e);
+            // ScrollView resets its last Y on either pointer change, even during a pull.
+            boolean handled = pulling ? platformAtTop(e) : platform.test(e);
             after(e);
             return handled;
         }
@@ -745,16 +747,43 @@ final class Scrolling {
             as.recycle();
         }
 
+        private boolean platformAtTop(MotionEvent e) {
+            MotionEvent top = MotionEvent.obtainNoHistory(e);
+            top.offsetLocation(0, pullY - lastY);
+            boolean handled = platform.test(top);
+            top.recycle();
+            return handled;
+        }
+
+        private void trackPointer(MotionEvent e, int i) {
+            pointer = e.getPointerId(i);
+            float y = e.getY(i);
+            if (pulling) pullY += y - lastY;
+            else {
+                downX = e.getX(i);
+                downY = y;
+                pullY = y + (dragging ? 0 : slop);
+            }
+            lastY = y;
+        }
+
+        private void pointerUp(MotionEvent e, boolean intercepting) {
+            int up = e.getActionIndex();
+            // While a child owns the touch, ScrollView only follows a lift of the active finger.
+            if (e.getPointerId(up) == pointer) trackPointer(e, up == 0 ? 1 : 0);
+            else if (!intercepting) trackPointer(e, e.findPointerIndex(pointer));
+        }
+
         /** Whether the view takes the touch: a vertical refreshable view pulled down at its top. */
         boolean intercept(MotionEvent e) {
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                downX = e.getX();
-                downY = lastY = e.getY();
-                return false;
-            }
-            if (e.getActionMasked() == MotionEvent.ACTION_MOVE) lastY = e.getY();
-            return e.getActionMasked() == MotionEvent.ACTION_MOVE && pullable() && e.getY() - downY > slop
-                    && Math.abs(e.getY() - downY) > Math.abs(e.getX() - downX);
+            if (e.getActionMasked() == MotionEvent.ACTION_POINTER_UP) pointerUp(e, true);
+            if (e.getActionMasked() != MotionEvent.ACTION_MOVE) return false;
+            int i = e.findPointerIndex(pointer);
+            if (i < 0) return false;
+            fromChild = true;
+            lastY = e.getY(i);
+            return pullable() && view.getScrollY() <= 0 && lastY - downY > slop
+                    && Math.abs(lastY - downY) > Math.abs(e.getX(i) - downX);
         }
 
         void setSuppressOverScroll(boolean on) {
@@ -769,7 +798,7 @@ final class Scrolling {
         }
 
         private boolean pullable() {
-            return !horizontal && config.refreshable && !refreshing && !config.noScroll && !suppressPull && view.getScrollY() <= 0;
+            return !horizontal && config.refreshable && !refreshing && !config.noScroll && !suppressPull;
         }
 
         /**
@@ -783,23 +812,35 @@ final class Scrolling {
                     absorbing = false; // the platform ends its fling too
                     stop();
                     touching = true;
-                    dragging = flung = false;
-                    downX = e.getX();
-                    downY = lastY = e.getY();
-                    pullY = downY + slop;
+                    dragging = flung = fromChild = false;
+                    trackPointer(e, 0);
+                    return false;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    trackPointer(e, e.getActionIndex());
+                    return false;
+                case MotionEvent.ACTION_POINTER_UP:
+                    pointerUp(e, false);
                     return false;
                 case MotionEvent.ACTION_MOVE: {
-                    float dy = e.getY() - lastY;
-                    // What is left to scroll comes first; ScrollView keeps the slop of a drag it starts.
-                    if (view.getScrollY() > 0) pullY = (dragging ? lastY : Math.max(lastY, downY + slop)) + view.getScrollY();
-                    lastY = e.getY();
-                    if (pulling || pullable() && dy > 0 && e.getY() > pullY) {
+                    int i = e.findPointerIndex(pointer);
+                    if (i < 0) return false;
+                    float y = e.getY(i), dy = y - lastY;
+                    // ScrollView takes slop only on a drag it starts. An intercepted drag starts at the intercepting move.
+                    if (view.getScrollY() > 0) pullY = (dragging || fromChild ? lastY : downY + slop) + view.getScrollY();
+                    lastY = y;
+                    if (pulling || pullable() && dy > 0 && y > pullY) {
                         if (!pulling) {
+                            // Give ScrollView only the part of this move up to the top. It measures the
+                            // first move back from the last Y it saw, and stretches for any excess.
+                            if (view.getScrollY() > 0) {
+                                platformAtTop(e);
+                                if (view.getScrollY() > 0) return false; // a nested parent took some of the move
+                            }
                             pulling = true;
                             content.animate().cancel();
                             if (!dragging) dragStart();
                         }
-                        pull = Math.max(rubber(Math.max(e.getY() - pullY, 0) / density, view.getHeight() / density) * density, 0);
+                        pull = Math.max(rubber(Math.max(y - pullY, 0) / density, view.getHeight() / density) * density, 0);
                         content.setTranslationY(pull);
                         showSpinner(pull > 0);
                         host.scrolled(offsetX(), offsetY(), 1);
@@ -832,7 +873,10 @@ final class Scrolling {
         void after(MotionEvent e) {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_MOVE:
-                    if (!dragging && touching && Math.hypot(e.getX() - downX, e.getY() - downY) > slop) dragStart();
+                    if (!dragging && touching) {
+                        int i = e.findPointerIndex(pointer);
+                        if (i >= 0 && Math.hypot(e.getX(i) - downX, e.getY(i) - downY) > slop) dragStart();
+                    }
                     break;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
