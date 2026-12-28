@@ -41,6 +41,8 @@ type TextSpan struct {
 	// Link marks a span with a press handler: a press on it reports
 	// EventPress with Index set to a byte offset inside it.
 	Link bool
+	// TextPress means the containing text handles presses outside links.
+	TextPress bool
 	// ContextMenu marks a span with a context-menu handler when its text view
 	// has no view-level OnContextMenu: a secondary click on it reports
 	// EventContextMenu with Index set to a byte offset inside it.
@@ -87,13 +89,16 @@ func HasSpanCursor(spans []TextSpan) bool {
 	return false
 }
 
+// LinkOnly marks link hit regions when the text has no press of its own.
+func (s *TextSpan) LinkOnly() bool { return s.Link && !s.TextPress }
+
 // PressesAt reports whether a pressable text takes a press on byte
-// offset i (-1 off its glyphs): a text with links takes only those on a
-// link, as the core gives it no press of its own then.
+// offset i (-1 off its glyphs).
 func PressesAt(spans []TextSpan, i int) bool {
 	linked := false
-	for _, sp := range spans {
-		if sp.Link {
+	for k := range spans {
+		sp := &spans[k]
+		if sp.LinkOnly() {
 			if i >= sp.Start && i < sp.End {
 				return true
 			}
@@ -409,7 +414,7 @@ func (a *AttributedText) Equal(b *AttributedText) bool {
 // Equal reports whether a and b describe the same styled text span.
 func (a TextSpan) Equal(b TextSpan) bool {
 	return a.Start == b.Start && a.End == b.End && a.Style.Equal(b.Style) &&
-		a.Cursor == b.Cursor && a.Link == b.Link && a.ContextMenu == b.ContextMenu && a.Hidden == b.Hidden && a.Padded == b.Padded &&
+		a.Cursor == b.Cursor && a.Link == b.Link && a.TextPress == b.TextPress && a.ContextMenu == b.ContextMenu && a.Hidden == b.Hidden && a.Padded == b.Padded &&
 		a.Background == b.Background && a.Copy == b.Copy &&
 		ClipboardItemEqual(a.CopyItem, b.CopyItem)
 }
@@ -440,7 +445,7 @@ func (a *AttributedText) SameButColors(b *AttributedText) bool {
 // SameButColors reports whether a and b describe the same span ignoring colors.
 func (a TextSpan) SameButColors(b TextSpan) bool {
 	return a.Start == b.Start && a.End == b.End && a.Style.SameButColors(b.Style) &&
-		a.Cursor == b.Cursor && a.Link == b.Link && a.ContextMenu == b.ContextMenu && a.Hidden == b.Hidden && a.Padded == b.Padded &&
+		a.Cursor == b.Cursor && a.Link == b.Link && a.TextPress == b.TextPress && a.ContextMenu == b.ContextMenu && a.Hidden == b.Hidden && a.Padded == b.Padded &&
 		a.Background.Radius == b.Background.Radius && a.Background.Top == b.Background.Top && a.Background.Bottom == b.Background.Bottom &&
 		a.Copy == b.Copy && ClipboardItemEqual(a.CopyItem, b.CopyItem)
 }

@@ -363,7 +363,7 @@ func grownAgreementBytes(old, cur *driver.AttributedText) int {
 		a, b := old.Spans[i], cur.Spans[i]
 		if !a.Equal(b) {
 			if a.Start == b.Start && a.Style.Equal(b.Style) &&
-				a.Cursor == b.Cursor && a.Link == b.Link && a.ContextMenu == b.ContextMenu &&
+				a.Cursor == b.Cursor && a.Link == b.Link && a.TextPress == b.TextPress && a.ContextMenu == b.ContextMenu &&
 				a.Hidden == b.Hidden && a.Padded == b.Padded && a.Background == b.Background &&
 				a.Copy == b.Copy && driver.ClipboardItemEqual(a.CopyItem, b.CopyItem) {
 				at = min(at, min(a.End, b.End))

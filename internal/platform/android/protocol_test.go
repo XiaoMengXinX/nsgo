@@ -1558,6 +1558,21 @@ func TestReadEventPopulatesPressPointerBackwardsCompatibly(t *testing.T) {
 	}
 }
 
+func TestTextPressIncludesPlainTextBesideLinks(t *testing.T) {
+	var w writer
+	writeTextPrepare(&w, &driver.AttributedText{
+		Text: "read docs",
+		Spans: []driver.TextSpan{
+			{Start: 0, End: 5, TextPress: true},
+			{Start: 5, End: 9, Link: true, TextPress: true},
+		},
+	}, 0)
+	// The two span flags immediately precede the surface ID.
+	if flags := w.buf[len(w.buf)-6 : len(w.buf)-4]; flags[0] != 0 || flags[1] != 0 {
+		t.Fatalf("text with OnPress restricted touches to links: %v", flags)
+	}
+}
+
 func TestWriteTextPrepareEncodesSpanHiddenAndLinkFlags(t *testing.T) {
 	var w writer
 	writeTextPrepare(&w, &driver.AttributedText{

@@ -90,7 +90,7 @@ func (s *Selection) Release() bool {
 // links, which still let a press select.
 func LinkText(spans []driver.TextSpan) bool {
 	for i := range spans {
-		if spans[i].Link && !spans[i].Hidden {
+		if spans[i].LinkOnly() && !spans[i].Hidden {
 			return true
 		}
 	}

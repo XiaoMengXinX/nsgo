@@ -2093,10 +2093,41 @@ func TestTextPressOutsideItsLinks(t *testing.T) {
 	})
 	h.commit()
 	n := h.find("text")
+	if !n.text.text.Spans[1].Link {
+		t.Fatal("text press lost the span link")
+	}
+	if !driver.PressesAt(n.text.text.Spans, 1) {
+		t.Fatal("plain text beside a link did not accept its own press")
+	}
 	h.tree.Dispatch(driver.Event{Kind: driver.EventPress, ID: n.id, Index: 1})
 	h.tree.Dispatch(driver.Event{Kind: driver.EventPress, ID: n.id, Index: 6})
 	if link != 1 || text != 1 {
 		t.Errorf("link pressed %d times and text %d, want once each", link, text)
+	}
+}
+
+func TestTextPressAfterEmojiSplit(t *testing.T) {
+	var got string
+	h := newHost(t, Size{Width: 300, Height: 100}, func(cx *Scope) Node {
+		return Text{TestID: "text", OnPress: func(PressEvent) { got = "text" }, SpansFunc: func() []Span {
+			return []Span{
+				{Content: "A😀B", Style: Style{FontStyle: FontStyleItalic}},
+				{Content: "docs", OnPress: func(PressEvent) { got = "link" }},
+				{Content: "hidden", Style: Style{Visibility: VisibilityHidden}, OnPress: func(PressEvent) { got = "hidden" }},
+			}
+		}}
+	})
+	h.commit()
+	n := h.find("text")
+	for _, tc := range []struct {
+		index int
+		want  string
+	}{{1, "text"}, {len("A😀B"), "link"}, {len("A😀Bdocs"), "text"}} {
+		got = ""
+		h.tree.Dispatch(driver.Event{Kind: driver.EventPress, ID: n.id, Index: tc.index})
+		if got != tc.want {
+			t.Errorf("press at byte %d reached %q, want %q", tc.index, got, tc.want)
+		}
 	}
 }
 

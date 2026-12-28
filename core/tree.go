@@ -1015,6 +1015,8 @@ type textNode struct {
 	// selectable is the text's own Selectable, over the UserSelect it
 	// inherits.
 	selectable Selectable
+	// listenForSpan can install a press listener just to receive span events.
+	ownPress bool
 	// noScale and maxScale limit the user's text size setting.
 	noScale bool
 	// fit shrinks the text into its box, down to minScale.
@@ -1452,6 +1454,8 @@ func fontMultiplier(scale float32, noScale bool, maxScale float32) float32 {
 }
 
 type spanNode struct {
+	end         int  // end byte in the prepared text, before emoji split the run
+	hidden      bool // resolved visibility, including hover styles
 	content     string
 	copyItem    *driver.ClipboardItem
 	testID      string
@@ -3617,7 +3621,7 @@ func (t *Tree) mountText(cx *Scope, parent *node, v *Text) {
 	n.text = &textNode{content: v.Content, maxLines: int32(v.MaxLines), ellipsize: v.EllipsizeMode,
 		noScale: v.NoFontScaling, maxScale: v.MaxFontSizeMultiplier,
 		fit: v.AdjustsFontSizeToFit, minScale: max(v.MinimumFontScale, 0.1), lines: v.OnTextLayout, stale: true,
-		selectable: v.Selectable, minWidth: -1}
+		selectable: v.Selectable, ownPress: v.OnPress != nil, minWidth: -1}
 	hasSpanMenus := false
 	if len(v.Spans) > 0 {
 		n.text.spans = make([]spanNode, 0, len(v.Spans))
@@ -5072,14 +5076,15 @@ func (tn *textNode) spanUnder(p Point) (int, Bounds) {
 	text := tn.text.Text
 	// The caret nearest p stands at either edge of the character under it.
 	at := driver.UTF16Offset(text, driver.HitTest(tn.layout, p).Offset)
-	for k, sp := range tn.text.Spans {
-		if k >= len(tn.spans) {
-			break
-		}
-		if sp.Hidden || at < sp.Start || at > sp.End || !tn.spans[k].followsMouse() {
+	end := 0
+	for k := range tn.spans {
+		sp := &tn.spans[k]
+		start := end
+		end = sp.end
+		if sp.hidden || at < start || at > end || !sp.followsMouse() {
 			continue
 		}
-		for _, b := range driver.RangeRects(tn.layout, driver.UTF16Units(text, sp.Start), driver.UTF16Units(text, sp.End), nil) {
+		for _, b := range driver.RangeRects(tn.layout, driver.UTF16Units(text, start), driver.UTF16Units(text, end), nil) {
 			if b.Contains(p) {
 				b.Origin.X += tn.shownBox.Origin.X
 				b.Origin.Y += tn.shownBox.Origin.Y
@@ -5092,9 +5097,16 @@ func (tn *textNode) spanUnder(p Point) (int, Bounds) {
 
 // spanAt returns the span holding byte offset i of the text.
 func (tn *textNode) spanAt(i int) *spanNode {
-	for k, sp := range tn.text.Spans {
-		if i >= sp.Start && i < sp.End && k < len(tn.spans) {
-			return &tn.spans[k]
+	if i < 0 {
+		return nil
+	}
+	for k := range tn.spans {
+		sp := &tn.spans[k]
+		if i < sp.end {
+			if sp.hidden {
+				return nil
+			}
+			return sp
 		}
 	}
 	return nil
@@ -5167,7 +5179,7 @@ func (t *Tree) dispatchContextMenu(n *node, ev driver.Event) {
 	}
 	declined := false
 	if tn := n.text; tn != nil && len(tn.spans) > 0 {
-		if sp := tn.spanAt(ev.Index); sp != nil && sp.contextMenu != nil && sp.style.Visibility != VisibilityHidden {
+		if sp := tn.spanAt(ev.Index); sp != nil && sp.contextMenu != nil {
 			e := contextMenuOf(ev, ev.Point, Bounds{}, &declined)
 			t.within(n.owner, func() { sp.contextMenu(e) })
 			if !declined {
