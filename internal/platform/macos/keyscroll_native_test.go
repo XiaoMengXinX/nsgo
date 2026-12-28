@@ -95,6 +95,12 @@ func TestKeyScrollTurnsPagesAlongTheirAxis(t *testing.T) {
 			if to := pager.sc.phase.to; to != page {
 				t.Errorf("Right %d goes to %v, want page %v", i+1, to, page)
 			}
+			if i == 1 {
+				pager.moveTo(page - width/2)
+				if !s.keyScroll(key(124, "\uF703")) || pager.sc.phase.kind != easing || pager.sc.phase.to != page {
+					t.Error("repeating Right interrupted the turn to the last page")
+				}
+			}
 			pager.moveTo(page)
 		}
 		row.moveTo(700)

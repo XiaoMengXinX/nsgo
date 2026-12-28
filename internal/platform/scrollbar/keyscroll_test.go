@@ -131,6 +131,33 @@ func TestDesktopKeyScrollStopsAtSnapPoints(t *testing.T) {
 	}
 }
 
+func TestDesktopKeyScrollRepeatsAtPageEdges(t *testing.T) {
+	for _, delta := range []float32{-float32(driver.KeyScrollLine), float32(driver.KeyScrollLine)} {
+		var interrupts, animations, reports int
+		h := DesktopKeyScrollHost{
+			Horizontal: true, Base: 300, Viewport: 300, Hi: 600,
+			Behavior:    driver.ScrollBehavior{Paging: true},
+			Interrupt:   func() { interrupts++ },
+			KeyScrolled: func(driver.KeyMove, bool) { reports++ },
+		}
+		h.AnimateTo = func(to driver.Points, _ time.Duration) {
+			animations++
+			h.Base = to // The next key starts from the animation's destination.
+		}
+		move := driver.KeyMove{Kind: driver.KeyMovePoints, Delta: delta}
+		DesktopKeyScroll(h, move, false)
+		DesktopKeyScroll(h, move, false)
+		if interrupts != 1 || animations != 1 || reports != 2 {
+			t.Errorf("repeating %v: %d interrupts, %d animations, %d reports", delta, interrupts, animations, reports)
+		}
+		move.Delta = -delta
+		DesktopKeyScroll(h, move, false)
+		if h.Base != 300 || interrupts != 2 || animations != 2 {
+			t.Errorf("reversing %v: destination %v, %d interrupts, %d animations", delta, h.Base, interrupts, animations)
+		}
+	}
+}
+
 func TestPlatformKeyMoveMappings(t *testing.T) {
 	// Windows: Home, Ctrl+End, Shift+Space, Left; Alt+Left rejected.
 	if h, m, ok := WindowsKeyMove(0x24, false, false, false, false); !ok || h || m.Kind != driver.KeyMoveStart {

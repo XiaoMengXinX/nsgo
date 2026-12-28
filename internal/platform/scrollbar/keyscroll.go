@@ -84,8 +84,10 @@ func DesktopKeyScroll(h DesktopKeyScrollHost, m driver.KeyMove, flip bool) {
 			to = min(max(at, h.Lo), h.Hi)
 		}
 	}
-	h.Interrupt()
+	// Base can be the destination of a running animation. A repeated key
+	// at the edge must let that animation finish.
 	if to != h.Base {
+		h.Interrupt()
 		if KeyJumpFar(moved, h.Base, to, h.Viewport) || h.ReduceMotion {
 			if h.MoveTo(to) {
 				h.Rest()
